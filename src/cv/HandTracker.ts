@@ -14,7 +14,9 @@ export class HandTracker {
   public async initialize(): Promise<void> {
     try {
       const vision = await FilesetResolver.forVisionTasks(
-        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm"
+        // Same release as the bundled JS: "@latest" moved to 1.x while the
+        // bundle is 0.10, and MediaPipe needs the two to match.
+        `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${__MEDIAPIPE_VERSION__}/wasm`
       );
       this.handLandmarker = await HandLandmarker.createFromOptions(vision, {
         baseOptions: {
