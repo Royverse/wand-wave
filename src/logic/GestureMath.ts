@@ -1,379 +1,180 @@
 import * as THREE from 'three';
-import { OneEuroFilter } from './OneEuroFilter';
+import { OneEuroFilter } from './OneEuroFilter.ts';
 
-export class GestureMath {
-  private lastTime: number = 0;
+export type Spell = 'none' | 'lift' | 'push' | 'pull';
+export type Point3 = { x: number; y: number; z: number };
+/** A place on the screen: 0,0 is the top left and 1,1 the bottom right. */
+export type ScreenPoint = { x: number; y: number };
 
+export interface HandState {
+  aim: ScreenPoint;
+  spell: Spell;
+  /** Hand size against its resting size: above 1 is closer to the camera. */
+  depthRatio: number;
+}
 
-  // Smoothing states
-  private smoothedWrist = new THREE.Vector3();
-  private smoothedIndex = new THREE.Vector3();
-  private smoothedThumb = new THREE.Vector3();
+/** A pose has to be seen for this long before its spell starts. */
+export const ENTER_MS = 100;
+/** A running spell survives this long without its pose. */
+export const EXIT_MS = 220;
+/** A running spell survives this long without any hand in view. */
+export const LOST_MS = 300;
 
-  // One Euro Filter for pointing direction vector
-  private directionFilter = new OneEuroFilter(0.08, 0.03, 1.0);
+// A finger counts as straight above the first ratio and as folded below the
+// second. In between it keeps whatever it was, so it cannot flicker.
+const STRAIGHT = 1.38;
+const FOLDED = 1.18;
 
-  // Stability/Grace period states
-  private lastPinchTime: number = 0;
-  private isPinchingState: boolean = false;
-  private readonly PINCH_GRACE_PERIOD = 500; // ms
+// [tip, base] of the index, middle, ring and little finger
+const FINGERS = [[8, 5], [12, 9], [16, 13], [20, 17]];
 
-  // Fixed ergonomic pivot for the wand root (bottom-right of the screen)
-  public readonly WAND_PIVOT = new THREE.Vector3(1.4, 0.8, 2.5);
+// Only the middle part of the camera picture is needed to reach the whole
+// screen, so the hand stays in view at the edges.
+const REACH = 0.7;
+const CENTRE_Y = 0.45;
 
-  // Last targeted object index for hysteresis
-  private lastTargetIdx = -1;
+// The hoops hang around this depth. Aiming and lifting happen on it.
+const COURSE_Z = -4.25;
 
-  // Depth perception tracking properties
-  private baselineScale: number = -1;
-  private depthSpellState: 'none' | 'accio' | 'repulso' = 'none';
+const dist = (a: Point3, b: Point3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
-  /**
-   * Maps MediaPipe normalized coords [0,1] to 3D space using the highly fluid flat-plane projection.
-   */
-  public mapTo3D(normalizedX: number, normalizedY: number, zDepth: number = 0): THREE.Vector3 {
-    const aspect = window.innerWidth / window.innerHeight;
-    const frustumHeight = 10; 
-    const frustumWidth = frustumHeight * aspect;
+/** Reads finger poses and turns them into spells that start and stop cleanly. */
+export class PoseReader {
+  private straight = [false, false, false, false];
+  private spell: Spell = 'none';
+  private candidate: Spell = 'none';
+  private candidateSince = 0;
 
-    // Mirrored camera coordinate projection
-    const x = ((1.0 - normalizedX) - 0.5) * frustumWidth;
-    const y = -(normalizedY - 0.5) * frustumHeight;
-    
-    return new THREE.Vector3(x, y, zDepth);
+  /** The spell this single picture of the hand stands for. */
+  public classify(points: Point3[]): Spell {
+    FINGERS.forEach(([tip, base], i) => {
+      const ratio = dist(points[tip], points[0]) / (dist(points[base], points[0]) || 1);
+      if (ratio > STRAIGHT) this.straight[i] = true;
+      else if (ratio < FOLDED) this.straight[i] = false;
+    });
+    const [index, middle, ring, little] = this.straight;
+    if (index && !middle && !ring) return 'lift';
+    if (index && middle && !ring) return 'push';
+    if (!index && [middle, ring, little].filter(Boolean).length <= 1) return 'pull';
+    return 'none';
   }
 
-  public calculateRotation(wrist: THREE.Vector3, indexTip: THREE.Vector3): THREE.Quaternion {
-    const direction = new THREE.Vector3().subVectors(indexTip, wrist).normalize();
-    const defaultForward = new THREE.Vector3(0, 0, 1);
-    return new THREE.Quaternion().setFromUnitVectors(defaultForward, direction);
+  /** Forgets the last hand, so a new one starts fresh. */
+  public reset() {
+    this.straight.fill(false);
+    this.spell = 'none';
+    this.candidate = 'none';
   }
 
-  /**
-   * Detects if only the Index finger is extended while Middle, Ring, and Pinky are folded.
-   * This is a traditional pointing/aiming pose that transitions beautifully with Fist and peace sign.
-   */
-  public checkSingleFingerPoint(allLandmarks: any[] | null): boolean {
-    if (!allLandmarks || allLandmarks.length <= 20) return false;
-
-    const wrist = allLandmarks[0];
-    if (!wrist) return false;
-
-    // Index (8) should be extended
-    const tipIndex = allLandmarks[8];
-    const baseIndex = allLandmarks[5];
-    if (!tipIndex || !baseIndex) return false;
-
-    const distTipIndex = Math.sqrt(Math.pow(tipIndex.x - wrist.x, 2) + Math.pow(tipIndex.y - wrist.y, 2));
-    const distBaseIndex = Math.sqrt(Math.pow(baseIndex.x - wrist.x, 2) + Math.pow(baseIndex.y - wrist.y, 2));
-
-    if (distTipIndex < distBaseIndex * 1.3) {
-      return false;
+  public update(points: Point3[], now: number): Spell {
+    const seen = this.classify(points);
+    if (seen !== this.candidate) {
+      this.candidate = seen;
+      this.candidateSince = now;
     }
+    const needed = seen === 'none' ? EXIT_MS : ENTER_MS;
+    if (seen !== this.spell && now - this.candidateSince >= needed) this.spell = seen;
+    return this.spell;
+  }
+}
 
-    // Middle (12), Ring (16), Pinky (20) should be folded
-    const foldedFingers = [12, 16, 20];
-    const bases: Record<number, number> = {
-      12: 9,
-      16: 13,
-      20: 17
+/** Turns camera landmarks into an aim point on the screen and a spell. */
+export class HandReader {
+  private pose = new PoseReader();
+  private filter = new OneEuroFilter(0.8, 4, 2);
+  private restingSize = 0;
+  private lastTime = 0;
+  /** When frames without a hand began; null while the hand is in view. */
+  private missingSince: number | null = null;
+  private state: HandState | null = null;
+
+  /**
+   * `landmarks` are in picture coordinates (0 to 1), `world` in metres. The
+   * world points still tell a straight finger that points at the camera.
+   */
+  public update(landmarks: Point3[], world: Point3[] | null, aspect: number, now: number): HandState {
+    if (this.missingSince !== null && now - this.missingSince > LOST_MS) {
+      this.filter.reset();
+      this.pose.reset();
+    }
+    this.missingSince = null;
+    const dt = this.state ? Math.max(0, (now - this.lastTime) / 1000) : 0;
+    this.lastTime = now;
+
+    // Aim where a straight index finger would end, going by the palm alone.
+    // The real fingertip drops when the hand closes, which used to throw the
+    // aim off the object just as the pull began.
+    const wrist = landmarks[0];
+    const knuckle = landmarks[5];
+    const tipX = knuckle.x + (knuckle.x - wrist.x) * 0.7;
+    const tipY = knuckle.y + (knuckle.y - wrist.y) * 0.7;
+    const smooth = this.filter.filter(tipX, tipY, dt);
+    const aim = {
+      x: clamp01(0.5 + (0.5 - smooth.x) / REACH), // mirrored, like the preview
+      y: clamp01(0.5 + (smooth.y - CENTRE_Y) / REACH),
     };
 
-    for (const tip of foldedFingers) {
-      const tipL = allLandmarks[tip];
-      const baseL = allLandmarks[bases[tip]];
-      if (!tipL || !baseL) return false;
+    // Picture x and y have different scales; make them match first.
+    const flat = landmarks.map((p) => ({ x: p.x * aspect, y: p.y, z: 0 }));
+    const spell = this.pose.update(world ?? flat, now);
 
-      const distTip = Math.sqrt(Math.pow(tipL.x - wrist.x, 2) + Math.pow(tipL.y - wrist.y, 2));
-      const distBase = Math.sqrt(Math.pow(baseL.x - wrist.x, 2) + Math.pow(baseL.y - wrist.y, 2));
+    const size = (dist(flat[0], flat[5]) + dist(flat[0], flat[17])) / 2;
+    if (!this.restingSize) this.restingSize = size;
+    else if (spell === 'none') this.restingSize += (size - this.restingSize) * (1 - Math.exp(-0.5 * dt));
 
-      // Curled finger tips should be folded inward
-      if (distTip > distBase * 1.15) {
-        return false;
-      }
-    }
-
-    return true;
+    this.state = { aim, spell, depthRatio: size / this.restingSize };
+    return this.state;
   }
 
-  /**
-   * Refined Leviosa trigger using the Single-Finger Point gesture with a grace period for stability.
-   */
-  public checkPinch(allLandmarks: any[] | null, timestamp: number): boolean {
-    const isPhysicallyPointing = this.checkSingleFingerPoint(allLandmarks);
-    
-    if (isPhysicallyPointing) {
-      this.lastPinchTime = timestamp;
-      this.isPinchingState = true;
-    } else {
-      // Grace period before dropping the hover state to handle flickering tracking
-      if (timestamp - this.lastPinchTime > this.PINCH_GRACE_PERIOD) {
-        this.isPinchingState = false;
-      }
-    }
-    
-    return this.isPinchingState;
+  /** Call for a camera frame that shows no hand. */
+  public miss(now: number) {
+    this.missingSince ??= now;
   }
 
-  /**
-   * Detects if the hand is clenched in a fist by checking if index, middle, ring, and pinky
-   * tips are folded closer to the wrist than their respective base joints.
-   */
-  public checkFist(allLandmarks: any[] | null): boolean {
-    if (!allLandmarks || allLandmarks.length <= 20) return false;
-
-    const wrist = allLandmarks[0];
-    if (!wrist) return false;
-
-    // Finger tip and base pairs: Index (8, 5), Middle (12, 9), Ring (16, 13), Pinky (20, 17)
-    const fingers = [
-      { tip: 8, base: 5 },
-      { tip: 12, base: 9 },
-      { tip: 16, base: 13 },
-      { tip: 20, base: 17 }
-    ];
-
-    let foldedCount = 0;
-    for (const f of fingers) {
-      const tipL = allLandmarks[f.tip];
-      const baseL = allLandmarks[f.base];
-
-      if (tipL && baseL) {
-        const distTip = Math.sqrt(Math.pow(tipL.x - wrist.x, 2) + Math.pow(tipL.y - wrist.y, 2));
-        const distBase = Math.sqrt(Math.pow(baseL.x - wrist.x, 2) + Math.pow(baseL.y - wrist.y, 2));
-
-        if (distTip < distBase * 1.15) {
-          foldedCount++;
-        }
-      }
-    }
-
-    // If at least 3 out of 4 fingers are curled, it's a solid fist
-    return foldedCount >= 3;
+  /** The current hand, kept for a moment when tracking drops out. */
+  public current(now: number): HandState | null {
+    const lost = this.missingSince !== null && now - this.missingSince > LOST_MS;
+    return lost ? null : this.state;
   }
+}
 
-  /**
-   * Detects if only the Index and Middle fingers are extended, while the Ring and Pinky
-   * fingers are folded (a traditional spell-bolt / two-finger gesture).
-   */
-  public checkTwoFingerPoint(allLandmarks: any[] | null): boolean {
-    if (!allLandmarks || allLandmarks.length <= 20) return false;
+/** Push and pull work with a still hand; moving it nearer or further adds more. */
+export function spellStrength(spell: Spell, depthRatio: number): number {
+  const change = spell === 'push' ? depthRatio - 1 : 1 - depthRatio;
+  return Math.min(1, 0.6 + Math.max(0, change) * 1.2);
+}
 
-    const wrist = allLandmarks[0];
-    if (!wrist) return false;
+/** The point in the room behind a place on the screen. */
+export function aimPoint(screen: ScreenPoint, camera: THREE.Camera): THREE.Vector3 {
+  const point = new THREE.Vector3(screen.x * 2 - 1, 1 - screen.y * 2, 0.5).unproject(camera);
+  const dir = point.sub(camera.position);
+  dir.multiplyScalar((COURSE_Z - camera.position.z) / dir.z);
+  const hit = dir.add(camera.position);
+  hit.y = Math.max(0.4, hit.y);
+  return hit;
+}
 
-    // Index (8) and Middle (12) should be extended
-    const extendedFingers = [8, 12];
-    // Ring (16) and Pinky (20) should be folded
-    const foldedFingers = [16, 20];
-
-    const bases: Record<number, number> = {
-      8: 5,
-      12: 9,
-      16: 13,
-      20: 17
-    };
-
-    // Verify extended fingers (tip is far from wrist relative to knuckle base)
-    for (const tip of extendedFingers) {
-      const tipL = allLandmarks[tip];
-      const baseL = allLandmarks[bases[tip]];
-      if (!tipL || !baseL) return false;
-
-      const distTip = Math.sqrt(Math.pow(tipL.x - wrist.x, 2) + Math.pow(tipL.y - wrist.y, 2));
-      const distBase = Math.sqrt(Math.pow(baseL.x - wrist.x, 2) + Math.pow(baseL.y - wrist.y, 2));
-
-      if (distTip < distBase * 1.3) {
-        return false;
-      }
+/**
+ * The object nearest to the aim as seen on the screen, or -1. The current
+ * target keeps a wider margin so it does not drop at the edge.
+ */
+export function findTarget(
+  aim: THREE.Vector3,
+  camera: THREE.Camera,
+  objects: { position: THREE.Vector3 }[],
+  previous: number,
+): number {
+  const line = aim.clone().sub(camera.position);
+  let best = -1;
+  let bestScore = 1;
+  objects.forEach((obj, i) => {
+    const angle = line.angleTo(obj.position.clone().sub(camera.position));
+    const score = angle / (i === previous ? 0.26 : 0.17);
+    if (score < bestScore) {
+      bestScore = score;
+      best = i;
     }
-
-    // Verify folded fingers (tip is curled in towards wrist)
-    for (const tip of foldedFingers) {
-      const tipL = allLandmarks[tip];
-      const baseL = allLandmarks[bases[tip]];
-      if (!tipL || !baseL) return false;
-
-      const distTip = Math.sqrt(Math.pow(tipL.x - wrist.x, 2) + Math.pow(tipL.y - wrist.y, 2));
-      const distBase = Math.sqrt(Math.pow(baseL.x - wrist.x, 2) + Math.pow(baseL.y - wrist.y, 2));
-
-      if (distTip > distBase * 1.15) {
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-  /**
-   * Performs an algebraic ray-sphere intersection to see if the wand is pointing at an object.
-   * Redirected to return the precalculated magnetized and hysteresis-filtered target.
-   */
-  public findTargetObject(
-    _wrist: THREE.Vector3,
-    _indexTip: THREE.Vector3,
-    _objects: { position: THREE.Vector3; radius: number }[]
-  ): number {
-    return this.lastTargetIdx;
-  }
-
-  public processFrame(
-    rawWristX: number, rawWristY: number, _rawWristZ: number,
-    rawIndexX: number, rawIndexY: number, _rawIndexZ: number,
-    rawThumbX: number, rawThumbY: number, _rawThumbZ: number,
-    timestamp: number,
-    _camera: THREE.Camera,
-    isHoldingObject: boolean = false,
-    objects: { position: THREE.Vector3; radius: number }[] = [],
-    allLandmarks: any[] | null = null
-  ): { 
-    position: THREE.Vector3, 
-    rotation: THREE.Quaternion, 
-    spellCastType: 'none' | 'accio' | 'repulso',
-    isPinching: boolean,
-    thumbPos: THREE.Vector3,
-    indexPos: THREE.Vector3,
-    aimDirection: THREE.Vector3,
-    targetIdx: number,
-    depthRatio: number
-  } {
-    // Revert back to the highly responsive, ultra-fluid Phase 2 flat mapping
-    // targetIndex sits at Z = -1.2 to naturally project straight into the room
-    const targetWrist = this.mapTo3D(rawWristX, rawWristY, 0.0);
-    const targetIndex = this.mapTo3D(rawIndexX, rawIndexY, -1.2);
-    const targetThumb = this.mapTo3D(rawThumbX, rawThumbY, -0.7);
-
-    // Dynamic smoothing factor: snappy 0.45 for aiming, luxurious 0.12 to damp tremors and friction when levitating
-    const lerpFactor = isHoldingObject ? 0.12 : 0.45;
-
-    if (this.lastTime === 0) {
-      this.smoothedWrist.copy(targetWrist);
-      this.smoothedIndex.copy(targetIndex);
-      this.smoothedThumb.copy(targetThumb);
-    } else {
-      // Revert to pure, direct LERP smoothing for instant tactile connection, dynamically scaled
-      this.smoothedWrist.lerp(targetWrist, lerpFactor);
-      this.smoothedIndex.lerp(targetIndex, lerpFactor);
-      this.smoothedThumb.lerp(targetThumb, lerpFactor);
-    }
-
-    const dt = this.lastTime === 0 ? 0.016 : (timestamp - this.lastTime) / 1000;
-
-    // --- Aim Vector & Rotation Calculation ---
-    // 1. Project hand position to a virtual target plane at object depth (Z = -4.5)
-    // This allows the user to aim naturally by moving their hand left/right/up/down in the camera feed
-    const hand3D = new THREE.Vector3(this.smoothedIndex.x, this.smoothedIndex.y, -4.5);
-    const rawDir = new THREE.Vector3().subVectors(hand3D, this.WAND_PIVOT).normalize();
-    
-    // 2. Apply One-Euro filter to the direction vector to eliminate high-frequency tremor
-    const filteredDir = this.directionFilter.filter(rawDir, dt).normalize();
-
-    // 3. Clamping rotation to forward aiming cone (±55 deg yaw, +30/-40 deg pitch)
-    let yaw = Math.atan2(filteredDir.x, -filteredDir.z);
-    let pitch = Math.asin(filteredDir.y);
-
-    const maxYaw = 55 * Math.PI / 180;
-    const minPitch = -40 * Math.PI / 180;
-    const maxPitch = 30 * Math.PI / 180;
-
-    yaw = THREE.MathUtils.clamp(yaw, -maxYaw, maxYaw);
-    pitch = THREE.MathUtils.clamp(pitch, minPitch, maxPitch);
-
-    const clampedDir = new THREE.Vector3(
-      Math.sin(yaw) * Math.cos(pitch),
-      Math.sin(pitch),
-      -Math.cos(yaw) * Math.cos(pitch)
-    ).normalize();
-
-    // 4. Target Magnetism & Hysteresis
-    let targetIdx = -1;
-    let bestAngle = Infinity;
-
-    for (let i = 0; i < objects.length; i++) {
-      const obj = objects[i];
-      const toObj = new THREE.Vector3().subVectors(obj.position, this.WAND_PIVOT);
-      const dist = toObj.length();
-      if (dist === 0) continue;
-      const toObjDir = toObj.clone().normalize();
-      
-      const cosAngle = clampedDir.dot(toObjDir);
-      const angle = Math.acos(THREE.MathUtils.clamp(cosAngle, -1, 1));
-      
-      // Hysteresis: wider threshold (0.35 rad) if previously targeted, otherwise 0.22 rad
-      const isPrev = (i === this.lastTargetIdx);
-      const threshold = isPrev ? 0.35 : 0.22;
-
-      if (angle < threshold) {
-        if (angle < bestAngle) {
-          bestAngle = angle;
-          targetIdx = i;
-        }
-      }
-    }
-
-    // Save targeted object for next frame's hysteresis
-    this.lastTargetIdx = targetIdx;
-
-    // Apply snap LERP if targeted
-    const finalDir = clampedDir.clone();
-    if (targetIdx !== -1) {
-      const targetObj = objects[targetIdx];
-      const toObjDir = new THREE.Vector3().subVectors(targetObj.position, this.WAND_PIVOT).normalize();
-      
-      // Satisfying, clean snap LERP towards the object center
-      finalDir.lerp(toObjDir, 0.65);
-      finalDir.normalize();
-    }
-
-    // Align wand's local forward (0, 0, 1) with the final magnetized pointing direction
-    const rotation = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), finalDir);
-
-    this.lastTime = timestamp;
-
-    const isPinching = this.checkPinch(allLandmarks, timestamp);
-    const isFist = this.checkFist(allLandmarks);
-    const isTwoFingerPoint = this.checkTwoFingerPoint(allLandmarks);
-
-    let handScale = 0.15;
-    if (allLandmarks && allLandmarks.length > 17) {
-      const wristL = allLandmarks[0];
-      const indexBaseL = allLandmarks[5];
-      const pinkyBaseL = allLandmarks[17];
-      if (wristL && indexBaseL && pinkyBaseL) {
-        const distIndex = Math.sqrt(Math.pow(wristL.x - indexBaseL.x, 2) + Math.pow(wristL.y - indexBaseL.y, 2));
-        const distPinky = Math.sqrt(Math.pow(wristL.x - pinkyBaseL.x, 2) + Math.pow(wristL.y - pinkyBaseL.y, 2));
-        handScale = (distIndex + distPinky) / 2.0;
-      }
-    }
-
-    if (this.baselineScale === -1) {
-      this.baselineScale = handScale;
-    } else if (!isPinching && !isFist && !isTwoFingerPoint && this.depthSpellState === 'none') {
-      this.baselineScale += (handScale - this.baselineScale) * 0.25 * dt;
-    }
-
-    const ratio = handScale / this.baselineScale;
-
-    if (isPinching) {
-      this.depthSpellState = 'none';
-    } else if (isFist) {
-      this.depthSpellState = 'accio';
-    } else if (isTwoFingerPoint) {
-      this.depthSpellState = 'repulso';
-    } else {
-      this.depthSpellState = 'none';
-    }
-
-    return {
-      position: this.WAND_PIVOT.clone(),
-      rotation,
-      spellCastType: this.depthSpellState,
-      isPinching,
-      thumbPos: this.smoothedThumb,
-      indexPos: this.smoothedIndex,
-      aimDirection: finalDir,
-      targetIdx,
-      depthRatio: ratio
-    };
-  }
+  });
+  return best;
 }

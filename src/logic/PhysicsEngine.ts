@@ -58,8 +58,9 @@ export class PhysicsEngine {
         obj.position.y = this.minY + obj.radius;
         obj.velocity.y = -obj.velocity.y * elasticity;
         // Friction on floor
-        obj.velocity.x *= 0.9;
-        obj.velocity.z *= 0.9;
+        const friction = Math.pow(0.9, clampedDt * 60);
+        obj.velocity.x *= friction;
+        obj.velocity.z *= friction;
       }
       // Ceiling
       if (obj.position.y + obj.radius > this.maxY) {
@@ -129,47 +130,30 @@ export class PhysicsEngine {
     }
   }
 
-  // Spell interaction forces
-  public applyPullForce(obj: PhysicalObject, target: THREE.Vector3, forceMagnitude: number, dt: number) {
-    const clampedDt = Math.min(dt, 0.03);
-    const direction = new THREE.Vector3().subVectors(target, obj.position);
-    const distance = direction.length();
-    direction.normalize();
+  // Spells. `strength` runs from 0 to 1.
 
-    // Pull force is stronger the further away it is, capped
-    const force = Math.min(distance * forceMagnitude, 25);
-    obj.velocity.addScaledVector(direction, force * 3.0 * clampedDt);
+  /** Draws the object to the target and holds it there. */
+  public applyPullForce(obj: PhysicalObject, target: THREE.Vector3, strength: number, dt: number) {
+    const clampedDt = Math.min(dt, 0.03);
+    obj.velocity.addScaledVector(this.gravity, -clampedDt);
+
+    // Aim for a speed that eases off near the target, so it never swings past.
+    const wanted = new THREE.Vector3().subVectors(target, obj.position).multiplyScalar(4);
+    wanted.clampLength(0, 14 * strength);
+    obj.velocity.lerp(wanted, 1 - Math.exp(-7 * clampedDt));
   }
 
+  /** Floats the object to the target on a damped spring. */
   public applyHoverForce(obj: PhysicalObject, target: THREE.Vector3, dt: number) {
     const clampedDt = Math.min(dt, 0.03);
-
-    // 1. Counter gravity exactly
-    const gravityCounterForce = new THREE.Vector3(0, 9.8, 0);
-    obj.velocity.addScaledVector(gravityCounterForce, clampedDt);
-
-    // 2. Spring attraction force
-    const attraction = new THREE.Vector3().subVectors(target, obj.position);
-    const dist = attraction.length();
-    if (dist > 0.01) {
-      const dir = attraction.clone().normalize();
-      // Strong spring pull
-      const springMagnitude = dist * 15.0; 
-      obj.velocity.addScaledVector(dir, springMagnitude * clampedDt);
-    }
-
-    // 3. High viscous damping specifically when levitating to kill pendulum oscillations
-    // Retain only a fraction of velocity to simulate movement through a magical viscous fluid.
-    // At 60fps (dt=0.016), this retains ~91% of velocity per frame, which is extremely stable.
-    const viscousDamp = Math.pow(0.005, clampedDt);
-    obj.velocity.multiplyScalar(viscousDamp);
+    obj.velocity.addScaledVector(this.gravity, -clampedDt);
+    obj.velocity.addScaledVector(new THREE.Vector3().subVectors(target, obj.position), 45 * clampedDt);
+    obj.velocity.multiplyScalar(Math.exp(-10 * clampedDt));
   }
 
-  public applyPushForce(obj: PhysicalObject, direction: THREE.Vector3, forceMagnitude: number, dt: number) {
+  /** Drives the object away along the aim. */
+  public applyPushForce(obj: PhysicalObject, direction: THREE.Vector3, strength: number, dt: number) {
     const clampedDt = Math.min(dt, 0.03);
-    const dir = direction.clone().normalize();
-    
-    // Massive impulse force
-    obj.velocity.addScaledVector(dir, forceMagnitude * 3.0 * clampedDt);
+    obj.velocity.addScaledVector(direction, 70 * strength * clampedDt);
   }
 }

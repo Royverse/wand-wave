@@ -7,6 +7,9 @@ export class SceneManager {
   private wand!: THREE.Mesh;
   private aimLaser!: THREE.Mesh;
   
+  /** Where the wand is held: bottom right, nearer the middle on narrow screens. */
+  public readonly wandPivot = new THREE.Vector3(1.4, 0.8, 2.5);
+
   // Selection and spells
   private targetRing!: THREE.Mesh;
   private particles: { mesh: THREE.Mesh; createdAt: number; velocity: THREE.Vector3; color: THREE.Color }[] = [];
@@ -26,12 +29,15 @@ export class SceneManager {
     this.camera.position.set(0, 3, 5);
     this.camera.lookAt(0, 2, -2);
 
+    this.fitCamera();
+
     this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.body.appendChild(this.renderer.domElement);
+    this.renderer.domElement.id = 'scene';
     
     this.renderer.domElement.style.position = 'absolute';
     this.renderer.domElement.style.top = '0';
@@ -188,9 +194,19 @@ export class SceneManager {
     this.scene.add(this.dustPoints);
   }
 
-  private onWindowResize() {
-    this.camera.aspect = window.innerWidth / window.innerHeight;
+  /** Widens the view on narrow screens so all three hoops fit. */
+  private fitCamera() {
+    const aspect = window.innerWidth / window.innerHeight;
+    const halfHeight = Math.max(Math.tan((75 / 2) * Math.PI / 180), 0.5 / aspect);
+    this.camera.aspect = aspect;
+    this.camera.fov = (Math.atan(halfHeight) * 2 * 180) / Math.PI;
     this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+    this.wandPivot.x = aspect < 1 ? 0.6 : 1.4;
+  }
+
+  private onWindowResize() {
+    this.fitCamera();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   }
 
@@ -199,8 +215,9 @@ export class SceneManager {
     return tipLocal.applyMatrix4(this.wand.matrixWorld);
   }
 
-  public updateWand(position: THREE.Vector3, quaternion: THREE.Quaternion) {
-    this.wand.position.copy(position);
+  public updateWand(direction: THREE.Vector3) {
+    this.wand.position.copy(this.wandPivot);
+    const quaternion = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction);
     
     // Inject subtle procedural organic idle drift (breathing) to wand rotation
     const time = Date.now() * 0.0025; // 0.4 Hz breathing frequency
@@ -222,7 +239,7 @@ export class SceneManager {
   }
 
   public triggerSpell(colorHex: number = 0x00ffff, isLevitate: boolean = false) {
-    const pCount = isLevitate ? 3 : 15; // Leviosa has continuous stream, Accio has sudden burst
+    const pCount = isLevitate ? 3 : 5; // called every frame, so keep the count low
     const particleGeo = new THREE.SphereGeometry(0.08, 8, 8);
     const color = new THREE.Color(colorHex);
 

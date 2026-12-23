@@ -1,55 +1,47 @@
-import * as THREE from 'three';
-
 /**
- * Adaptive low-pass filter (1-Euro Filter) designed for 3D spatial joint coordinates.
- * Dynamically adjusts cutoff frequency based on velocity magnitude to remove high-frequency
- * tremor jitter when stationary, and eliminate lag during rapid motions.
+ * One Euro filter for a 2D point: smooths hard while the hand is still and
+ * opens up as it moves. Works on elapsed time, so the feel does not depend on
+ * the camera's or the screen's frame rate.
  */
 export class OneEuroFilter {
-  private firstTime = true;
-  private minCutoff: number;
-  private beta: number;
-  private dCutoff: number;
-  
-  private xPrev = new THREE.Vector3();
-  private dxPrev = new THREE.Vector3();
+  private x = 0;
+  private y = 0;
+  private dx = 0;
+  private dy = 0;
+  private started = false;
+  private readonly minCutoff: number;
+  private readonly beta: number;
+  private readonly dCutoff: number;
 
-  constructor(minCutoff = 0.8, beta = 0.05, dCutoff = 1.0) {
+  constructor(minCutoff: number, beta: number, dCutoff: number) {
     this.minCutoff = minCutoff;
     this.beta = beta;
     this.dCutoff = dCutoff;
   }
 
-  private alpha(dt: number, cutoff: number): number {
-    const tau = 1.0 / (2 * Math.PI * cutoff);
-    return dt / (dt + tau);
+  public reset() {
+    this.started = false;
   }
 
-  public filter(x: THREE.Vector3, dt: number): THREE.Vector3 {
-    if (this.firstTime) {
-      this.firstTime = false;
-      this.xPrev.copy(x);
-      this.dxPrev.set(0, 0, 0);
-      return x.clone();
+  /** `dt` is the time in seconds since the previous sample. */
+  public filter(x: number, y: number, dt: number): { x: number; y: number } {
+    if (!this.started) {
+      this.started = true;
+      this.x = x;
+      this.y = y;
+      this.dx = this.dy = 0;
+    } else if (dt > 0) {
+      const av = alpha(dt, this.dCutoff);
+      this.dx += ((x - this.x) / dt - this.dx) * av;
+      this.dy += ((y - this.y) / dt - this.dy) * av;
+      const a = alpha(dt, this.minCutoff + this.beta * Math.hypot(this.dx, this.dy));
+      this.x += (x - this.x) * a;
+      this.y += (y - this.y) * a;
     }
-
-    if (dt <= 0) return this.xPrev.clone();
-
-    // 1. Calculate velocity magnitude
-    const dx = new THREE.Vector3().subVectors(x, this.xPrev).divideScalar(dt);
-    
-    // 2. Filter velocity to obtain smooth motion speed
-    const alphaV = this.alpha(dt, this.dCutoff);
-    this.dxPrev.lerp(dx, alphaV);
-
-    // 3. Dynamic cutoff frequency based on current physical speed
-    const speed = this.dxPrev.length();
-    const cutoff = this.minCutoff + this.beta * speed;
-
-    // 4. Apply dynamic cutoff to filter the final coordinate vector
-    const alphaX = this.alpha(dt, cutoff);
-    this.xPrev.lerp(x, alphaX);
-
-    return this.xPrev.clone();
+    return { x: this.x, y: this.y };
   }
+}
+
+function alpha(dt: number, cutoff: number): number {
+  return dt / (dt + 1 / (2 * Math.PI * cutoff));
 }
