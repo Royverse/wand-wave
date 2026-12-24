@@ -6,619 +6,312 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <script src="/sig-favicon.js?v=28de3e4442" data-sig-motif="wave" data-sig-accent="#2DD4BF" defer></script>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>WandCaster - Interactive 3D WebAR Gesture Spellcasting Range</title>
-    <meta name="description" content="Unleash your inner wizard in WandCaster! Practice continuous hover levitation (Leviosa), precise pulling forces (Accio), and rapid-velocity repelling energy (Depulso) inside a premium, fully-responsive 3D WebAR gesture-tracking arena." />
-    <meta name="keywords" content="WandCaster, WebAR, 3D spellcasting, MediaPipe, hand tracking, Three.js, gesture controls, WebAR practice range" />
-    <meta name="author" content="WandCaster Team" />
-    
-    <!-- Open Graph Metadata for rich link previews -->
-    <meta property="og:title" content="WandCaster - Interactive 3D WebAR Gesture Spellcasting" />
-    <meta property="og:description" content="Cast spells in real-time in your browser! Fly volleyballs and cyber bats using advanced hand tracking and gesture detection." />
-    <meta property="og:image" content="https://roymootsana.art/wonderwave/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#04121a" />
+    <title>Wonderwave: spells with your hand</title>
+    <meta name="description" content="A small 3D game in the browser. Point, raise two fingers or make a fist at your camera to lift, push and pull a ball through three hoops; or play with a mouse or a finger." />
+    <meta name="author" content="Roy Mootsana" />
+    <meta property="og:title" content="Wonderwave: spells with your hand" />
+    <meta property="og:description" content="Lift, push and pull a ball through three hoops with hand gestures, tracked by your camera in the browser." />
+    <meta property="og:image" content="https://roymootsana.art/wonderwave/icon-512.png" />
     <meta property="og:type" content="website" />
 
-    <!-- Google Fonts for premium typography -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800&family=Plus+Jakarta+Sans:wght@500;700&display=swap" rel="stylesheet">
-    
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+
     <style>
-      body, html {
+      :root {
+        --ink: #e9fffb;
+        --mute: rgba(233, 255, 251, 0.62);
+        --line: rgba(151, 254, 237, 0.16);
+        --panel: rgba(4, 18, 26, 0.62);
+        --lift: #7ff5e3;
+        --push: #ffb35c;
+        --pull: #ff7aa8;
+        --gold: #ffd89a;
+      }
+      html, body {
         margin: 0;
-        padding: 0;
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background-color: #111; /* Space Black/Grey */
-        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-        color: #97FEED; /* Bright Electric Mint Cyan Text */
+        background: #04121a;
+        color: var(--ink);
+        font: 500 14px/1.45 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+        -webkit-font-smoothing: antialiased;
       }
-      
-      /* Subtle background magic ambient elements */
-      .bg-glow {
+      #scene {
         position: absolute;
-        width: 400px;
-        height: 400px;
-        background: radial-gradient(circle, rgba(151, 254, 237, 0.12) 0%, rgba(0, 0, 0, 0) 70%);
-        top: -100px;
-        left: -100px;
-        pointer-events: none;
+        inset: 0;
         z-index: 1;
-        filter: blur(60px);
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        cursor: crosshair;
       }
+      button {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      :focus-visible { outline: 2px solid var(--lift); outline-offset: 2px; }
 
-      /* Premium Neumorphic Layout HUD */
+      /* Name, hoops and one line of help, top left */
       #ui-layer {
         position: absolute;
-        top: 25px;
-        left: 25px;
+        top: max(20px, env(safe-area-inset-top));
+        left: max(22px, env(safe-area-inset-left));
         z-index: 10;
+        max-width: min(380px, calc(100vw - 190px));
         pointer-events: none;
-        width: 350px;
-        box-sizing: border-box;
-        
-        /* Neumorphic Extrusion in Deep Teal color (#0B666A) */
-        background: #0B666A;
-        box-shadow: 10px 10px 24px #041035, -10px -10px 24px #12a5ab; /* Midnight shadow & teal cyan highlights */
-        border: 1px solid rgba(151, 254, 237, 0.15); /* Soft glowing mint border */
-        border-radius: 24px;
-        padding: 24px;
-        transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
       }
-
-      .header-row {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 6px;
-      }
-
+      .brand { display: flex; align-items: center; gap: 14px; }
       h1 {
         margin: 0;
-        font-family: 'Outfit', sans-serif;
-        font-size: 24px;
-        font-weight: 800;
-        background: linear-gradient(135deg, #97FEED 0%, #35A29F 100%);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-        letter-spacing: -0.5px;
-      }
-
-      .subtitle {
-        font-size: 10px;
-        text-transform: uppercase;
-        letter-spacing: 2px;
-        color: rgba(151, 254, 237, 0.5); /* Mint color with low opacity */
+        font-size: 20px;
         font-weight: 700;
-        margin-bottom: 16px;
+        letter-spacing: -0.01em;
+        color: var(--ink);
       }
-
-      /* FIXED Neumorphic Inset Panel for Logs/Status (No more horizontal squishing!) */
-      #status {
-        display: block; /* Removed display: flex to prevent horizontal text column overlapping defect */
-        font-size: 12px;
-        line-height: 1.6;
-        color: #ffffff; /* Contrast white text */
-        background: #053234; /* Darker inset teal */
-        box-shadow: inset 4px 4px 8px #021a1b, inset -4px -4px 8px #084c4f;
-        border-radius: 14px;
-        padding: 14px 16px;
-        margin-bottom: 18px;
-        min-height: 38px;
+      #pips { display: flex; gap: 6px; }
+      #pips i {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        border: 1.5px solid rgba(151, 254, 237, 0.55);
         box-sizing: border-box;
+        transition: background 0.3s, border-color 0.3s, box-shadow 0.3s, transform 0.3s;
       }
-
-      #status strong {
-        color: #97FEED; /* Accent highlight */
+      #pips i.lit {
+        background: var(--gold);
+        border-color: var(--gold);
+        box-shadow: 0 0 10px var(--gold);
+        transform: scale(1.15);
       }
-
-      #status em {
-        color: #35A29F; /* Highlight names */
-        font-style: normal;
-        font-weight: 700;
-      }
-
-      /* Neumorphic Practice Range Scorecard */
-      #scorecard-card {
-        background: #0B666A;
-        box-shadow: 5px 5px 12px #053234, -5px -5px 12px #12a5ab;
-        border-radius: 16px;
-        padding: 12px 16px;
-        margin-bottom: 20px;
-        display: flex;
-        align-items: center;
-        gap: 14px;
-        border: 1px solid rgba(151, 254, 237, 0.2);
-      }
-
-      .score-icon-box {
-        width: 36px;
-        height: 36px;
-        border-radius: 12px;
-        background: #053234;
-        box-shadow: inset 3px 3px 6px #021a1b, inset -3px -3px 6px #084c4f;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 16px;
-      }
-
-      .score-title {
-        color: #97FEED;
-        font-weight: 700;
-        text-transform: uppercase;
-        font-size: 10px;
-        letter-spacing: 1px;
-      }
-
-      .score-value {
-        color: #ffffff;
-        font-weight: 700;
+      #status {
+        margin: 6px 0 0;
         font-size: 13px;
-        margin-top: 2px;
+        color: var(--mute);
+        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
       }
+      #status strong { color: var(--ink); font-weight: 600; }
 
-      /* Neumorphic Grimoire Guide Cards */
-      .guide-section {
-        margin-top: 18px;
-        border-top: 1px solid rgba(151, 254, 237, 0.15);
-        padding-top: 18px;
-        transition: all 0.3s ease;
-      }
-
-      .guide-closed .guide-section { display: none; }
-
-      .guide-title {
-        font-size: 10px;
-        text-transform: uppercase;
-        letter-spacing: 1.5px;
-        color: rgba(151, 254, 237, 0.55);
-        font-weight: 700;
-        margin-bottom: 12px;
-      }
-
-      .spell-card {
-        background: #0B666A;
-        box-shadow: 5px 5px 12px #053234, -5px -5px 12px #12a5ab;
-        border-radius: 14px;
-        padding: 10px 14px;
-        margin-bottom: 10px;
+      /* Sound, guide and camera, top right */
+      #corner {
+        position: absolute;
+        top: max(16px, env(safe-area-inset-top));
+        right: max(16px, env(safe-area-inset-right));
+        z-index: 20;
         display: flex;
-        align-items: center;
-        gap: 12px;
-        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-        border: 1px solid rgba(151, 254, 237, 0.05);
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 8px;
       }
-
-      .spell-card.casting {
-        background: #118488;
-        border-color: rgba(151, 254, 237, 0.6);
-      }
-
-      /* Inset Neumorphic Icons */
-      .spell-icon {
-        width: 32px;
-        height: 32px;
-        border-radius: 10px;
-        background: #053234;
-        box-shadow: inset 3px 3px 6px #021a1b, inset -3px -3px 6px #084c4f;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 14px;
-        font-weight: 700;
-        font-family: 'Outfit', sans-serif;
-      }
-
-      .leviosa-icon { color: #97FEED; }
-      .depulso-icon { color: #35A29F; }
-      .accio-icon { color: #e0fffa; }
-
-      .spell-info { flex: 1; }
-
-      .spell-name {
+      .chip {
+        min-height: 36px;
+        padding: 0 14px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: var(--panel);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
         font-size: 12px;
-        font-weight: 700;
-        color: #ffffff;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        color: var(--ink);
       }
+      .chip:hover { border-color: rgba(151, 254, 237, 0.4); }
+      #toggle-guide-btn { text-transform: uppercase; letter-spacing: 0.12em; }
+      #sound-btn[aria-pressed="false"] { color: var(--mute); }
 
-      .spell-desc {
-        font-size: 11px;
-        color: rgba(151, 254, 237, 0.8);
-        margin-top: 2px;
-        line-height: 1.4;
-      }
-
-      /* Neumorphic Guide Toggle Button for Mobile */
-      .neumorphic-toggle-btn {
-        pointer-events: auto;
-        background: #0B666A;
-        box-shadow: 4px 4px 10px #053234, -4px -4px 10px #12a5ab;
-        border-radius: 10px;
-        color: #97FEED;
-        font-size: 9px;
-        font-weight: 700;
-        letter-spacing: 1px;
-        text-transform: uppercase;
-        border: none;
-        padding: 6px 12px;
-        cursor: pointer;
-        transition: all 0.2s ease;
-      }
-
-      .neumorphic-toggle-btn:active {
-        box-shadow: inset 2px 2px 5px #053234, inset -2px -2px 5px #12a5ab;
-        color: #35A29F;
-      }
-
-      /* Premium Neumorphic Settings Card */
-      .settings-card {
-        pointer-events: auto;
-        background: #0B666A;
-        box-shadow: 5px 5px 12px #053234, -5px -5px 12px #12a5ab;
+      #guide {
+        position: absolute;
+        top: calc(max(16px, env(safe-area-inset-top)) + 48px);
+        right: max(16px, env(safe-area-inset-right));
+        z-index: 30;
+        width: min(300px, calc(100vw - 32px));
+        box-sizing: border-box;
+        padding: 18px 18px 14px;
+        border: 1px solid var(--line);
         border-radius: 16px;
-        padding: 14px 16px;
-        margin-bottom: 18px;
-        border: 1px solid rgba(151, 254, 237, 0.15);
+        background: rgba(4, 18, 26, 0.86);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
       }
-
-      .settings-title-row {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 10px;
-      }
-
-      .settings-label {
-        color: #97FEED;
-        font-weight: 700;
-        text-transform: uppercase;
-        font-size: 10px;
-        letter-spacing: 1px;
-      }
-
-      .settings-value {
-        color: #ffffff;
-        font-weight: 700;
+      #guide[hidden] { display: none; }
+      #guide h2 {
+        margin: 0 0 10px;
         font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--mute);
       }
-
-      .slider-container {
-        display: flex;
-        align-items: center;
-        width: 100%;
-      }
-
-      /* Premium Tactile Neumorphic Slider Track & Thumb */
-      .neumorphic-slider {
-        -webkit-appearance: none;
-        appearance: none;
-        width: 100%;
-        height: 8px;
-        border-radius: 4px;
-        background: #053234; /* Dark inset track */
-        box-shadow: inset 2px 2px 4px #021a1b, inset -2px -2px 4px #084c4f;
-        outline: none;
-        margin: 6px 0;
-        cursor: pointer;
-      }
-
-      /* Webkit / Safari Thumb */
-      .neumorphic-slider::-webkit-slider-thumb {
-        -webkit-appearance: none;
-        appearance: none;
-        width: 18px;
-        height: 18px;
-        border-radius: 50%;
-        background: #0B666A;
-        border: 2px solid #35A29F;
-        box-shadow: 2px 2px 6px #053234, -2px -2px 6px #12a5ab;
-        transition: all 0.1s ease;
-      }
-
-      .neumorphic-slider::-webkit-slider-thumb:active {
-        box-shadow: inset 1px 1px 3px #053234, inset -1px -1px 3px #12a5ab;
-        border-color: #97FEED;
-      }
-
-      /* Firefox Thumb */
-      .neumorphic-slider::-moz-range-thumb {
-        width: 18px;
-        height: 18px;
-        border-radius: 50%;
-        background: #0B666A;
-        border: 2px solid #35A29F;
-        box-shadow: 2px 2px 6px #053234, -2px -2px 6px #12a5ab;
-        transition: all 0.1s ease;
-        cursor: pointer;
-      }
-
-      .neumorphic-slider::-moz-range-thumb:active {
-        box-shadow: inset 1px 1px 3px #053234, inset -1px -1px 3px #12a5ab;
-        border-color: #97FEED;
-      }
-
-      /* Shown only when hand tracking could not start */
-      #camera-retry-btn {
-        margin: -6px 0 18px;
-        padding: 10px 14px;
-      }
+      #guide ul { list-style: none; margin: 0 0 14px; padding: 0; }
+      #guide li { display: flex; gap: 12px; align-items: baseline; padding: 6px 0; }
+      #guide li b { width: 40px; flex: none; font-weight: 700; }
+      #guide p { margin: 0; font-size: 12.5px; color: var(--mute); }
+      .lift { color: var(--lift); }
+      .push { color: var(--push); }
+      .pull { color: var(--pull); }
 
       /* Spells for mouse, touch and keyboard; hidden while a hand is playing */
       #spell-bar {
         position: absolute;
-        left: max(400px, calc(50% - 165px));
-        bottom: 25px;
+        left: 50%;
+        bottom: max(22px, env(safe-area-inset-bottom));
+        transform: translateX(-50%);
         z-index: 20;
         display: flex;
-        gap: 10px;
+        gap: 4px;
+        padding: 4px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: var(--panel);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
         transition: opacity 0.3s ease, visibility 0.3s;
       }
-      .hand-playing #spell-bar {
-        opacity: 0;
-        visibility: hidden;
-      }
+      .hand-playing #spell-bar { opacity: 0; visibility: hidden; }
       #spell-bar button {
-        flex: 1;
-        min-width: 100px;
-        min-height: 48px;
-        border: 1px solid rgba(151, 254, 237, 0.25);
-        border-radius: 14px;
-        background: #053234;
-        color: #97FEED;
-        font: 700 13px 'Plus Jakarta Sans', sans-serif;
-        cursor: pointer;
-        touch-action: manipulation;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 92px;
+        min-height: 44px;
+        padding: 0 18px;
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--mute);
+        transition: background 0.2s, color 0.2s;
       }
-      #spell-bar button[aria-pressed="true"] {
-        background: #97FEED;
-        color: #053234;
+      #spell-bar button::before {
+        content: '';
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--c);
+        box-shadow: 0 0 0 0 var(--c);
+        transition: box-shadow 0.2s;
       }
-      #scene {
-        user-select: none;
-        -webkit-user-select: none;
-        -webkit-touch-callout: none;
+      #spell-bar button kbd {
+        margin-left: auto;
+        font: 600 11px/1 'Plus Jakarta Sans', sans-serif;
+        opacity: 0.45;
       }
+      #spell-bar button[data-spell="lift"] { --c: var(--lift); }
+      #spell-bar button[data-spell="push"] { --c: var(--push); }
+      #spell-bar button[data-spell="pull"] { --c: var(--pull); }
+      #spell-bar button[aria-pressed="true"] { background: rgba(233, 255, 251, 0.1); color: var(--ink); }
+      #spell-bar button.casting::before { box-shadow: 0 0 12px 3px var(--c); }
 
-      /* Mobile Camera Feed Overlay Picture-in-Picture */
+      /* Where the demo, the mouse or the keys aim */
+      #ghost {
+        position: absolute;
+        left: -14px;
+        top: -14px;
+        width: 28px;
+        height: 28px;
+        z-index: 5;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.4s;
+      }
+      #ghost.shown { opacity: 1; }
+      #ghost::before, #ghost::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        border: 1.5px solid rgba(233, 255, 251, 0.75);
+        transition: transform 0.2s, opacity 0.2s;
+      }
+      #ghost::after { inset: 11px; background: rgba(233, 255, 251, 0.9); border: 0; }
+      #ghost.casting::before { transform: scale(0.6); opacity: 0.9; }
+      body:not(.demo) #ghost::before { opacity: 0.5; }
+
+      /* Camera picture with the tracked hand */
       #debug-canvas {
         display: none;
         pointer-events: none;
         position: absolute;
-        bottom: 25px;
-        right: 25px;
-        width: 200px;
-        height: 150px;
-        z-index: 100;
-        transform: scaleX(-1); /* Mirror camera feed */
-        filter: brightness(var(--camera-brightness, 1)); /* Custom camera brightness adjust */
-        
-        background-color: #053234;
-        border: 1px solid rgba(151, 254, 237, 0.2);
-        border-radius: 18px;
-        box-shadow: 12px 12px 30px rgba(0, 0, 0, 0.7);
-        backdrop-filter: blur(8px);
+        bottom: max(22px, env(safe-area-inset-bottom));
+        right: max(22px, env(safe-area-inset-right));
+        width: 176px;
+        aspect-ratio: 4 / 3;
+        z-index: 15;
+        transform: scaleX(-1);
+        border-radius: 14px;
+        border: 1px solid var(--line);
+        background: #04121a;
+        opacity: 0.9;
       }
-
       .has-camera #debug-canvas { display: block; }
-      body:not(.has-camera) #camera-settings-card { display: none; }
 
-      /* Master Wizard Victory Screen (Neumorphic Glow Overlay) */
+      /* All three hoops */
       #victory-overlay {
         position: absolute;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
-        display: none;
+        inset: 0;
+        z-index: 200;
+        display: flex;
         align-items: center;
         justify-content: center;
-        background: rgba(7, 25, 82, 0.85); /* Midnight overlay */
-        backdrop-filter: blur(15px);
-        -webkit-backdrop-filter: blur(15px);
-        z-index: 200;
-        pointer-events: auto;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.6s ease;
+        background: radial-gradient(circle at 50% 50%, rgba(4, 18, 26, 0.35), rgba(4, 18, 26, 0.75));
       }
-
+      #victory-overlay.shown { opacity: 1; pointer-events: auto; }
       .victory-card {
         text-align: center;
-        max-width: 360px;
-        width: calc(100% - 40px);
-        background: #0B666A;
-        box-shadow: 12px 12px 30px #053234, -12px -12px 30px #12a5ab;
-        border: 1px solid rgba(151, 254, 237, 0.4);
-        border-radius: 28px;
-        padding: 40px 30px;
-        color: white;
-        box-sizing: border-box;
+        padding: 30px 36px;
+        border-radius: 20px;
+        border: 1px solid rgba(255, 216, 154, 0.3);
+        background: linear-gradient(180deg, rgba(255, 216, 154, 0.14), rgba(4, 18, 26, 0.9) 70%);
+        transform: translateY(10px);
+        transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
       }
-
-      .victory-trophy {
-        font-size: 50px;
-        margin-bottom: 12px;
-        animation: bounce 1.2s infinite alternate ease-in-out;
-      }
-
-      .victory-title {
-        margin: 0;
-        font-family: 'Outfit', sans-serif;
-        font-size: 28px;
-        background: linear-gradient(135deg, #97FEED 0%, #35A29F 100%);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-        font-weight: 800;
-        letter-spacing: -0.5px;
-      }
-
-      .victory-subtitle {
-        font-size: 9px;
-        letter-spacing: 2px;
-        text-transform: uppercase;
-        color: rgba(151, 254, 237, 0.55);
-        margin-top: 6px;
-        margin-bottom: 20px;
+      #victory-overlay.shown .victory-card { transform: none; }
+      .victory-card h2 { margin: 0 0 6px; font-size: 24px; font-weight: 700; color: var(--gold); }
+      .victory-card p { margin: 0 0 22px; color: var(--mute); }
+      #reset-btn {
+        min-height: 44px;
+        padding: 0 24px;
+        border: 0;
+        border-radius: 999px;
+        background: var(--gold);
+        color: #2a1a06;
         font-weight: 700;
       }
 
-      .victory-desc {
-        font-size: 13px;
-        color: rgba(255, 255, 255, 0.75);
-        line-height: 1.6;
-        margin-bottom: 26px;
+      @media (max-width: 600px), (max-height: 520px) {
+        h1 { font-size: 18px; }
+        #status { font-size: 12.5px; }
+        #ui-layer { max-width: calc(100vw - 150px); }
+        #spell-bar { left: 12px; right: 12px; transform: none; }
+        #spell-bar button { flex: 1; min-width: 0; justify-content: center; padding: 0 8px; }
+        #spell-bar button kbd { display: none; }
+        #debug-canvas { width: 112px; bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px); right: 12px; }
       }
-
-      /* Premium Neumorphic Reset Button */
-      .neumorphic-reset-btn {
-        background: #0B666A;
-        box-shadow: 6px 6px 15px #053234, -6px -6px 15px #12a5ab;
-        border: none;
-        border-radius: 14px;
-        color: #97FEED;
-        padding: 12px 24px;
-        font-size: 13px;
-        font-weight: 700;
-        cursor: pointer;
-        text-transform: uppercase;
-        letter-spacing: 1px;
-        transition: all 0.2s ease;
-      }
-
-      .neumorphic-reset-btn:active {
-        box-shadow: inset 3px 3px 6px #053234, inset -3px -3px 6px #12a5ab;
-        color: #35A29F;
-      }
-
-      @keyframes bounce {
-        from { transform: translateY(0); }
-        to { transform: translateY(-8px); }
-      }
-
-      /* ==========================================================================
-         MOBILE WRAPPING & ERGONOMIC LAYOUT (SCREEN WIDTH < 768PX)
-         ========================================================================== */
-      @media (max-width: 1024px) {
-        #debug-canvas { bottom: 90px; }
-      }
-
-      @media (max-width: 768px), (max-height: 560px) {
-        /* With the guide closed, only the title, status and score stay */
-        .guide-closed .subtitle,
-        .guide-closed .guide-section,
-        .guide-closed .score-icon-box,
-        .guide-closed .score-title,
-        .guide-closed #camera-settings-card { display: none; }
-        .guide-closed #scorecard-card {
-          margin: 0;
-          padding: 0 4px;
-          background: none;
-          border: none;
-          box-shadow: none;
-        }
-        #ui-layer.guide-closed { padding: 12px 14px; }
-        #ui-layer.guide-closed #status { margin-bottom: 8px; }
-        .score-value { white-space: nowrap; }
-        .guide-closed #camera-retry-btn { float: right; margin: 0; }
-        .guide-closed #scorecard-card { min-height: 40px; }
-        .neumorphic-toggle-btn { min-height: 40px; font-size: 11px; }
-
-        /* The open guide scrolls when the screen is short */
-        #ui-layer:not(.guide-closed) {
-          pointer-events: auto;
-          max-height: calc(100% - 100px);
-          overflow-y: auto;
-        }
-        #ui-layer { box-shadow: 0 8px 24px rgba(4, 16, 53, 0.6); }
-      }
-
-      @media (max-height: 560px) {
-        #ui-layer { top: 12px; left: 12px; width: 300px; }
-        #spell-bar { bottom: 12px; }
-      }
-
-      @media (max-width: 768px) {
-        #spell-bar {
-          left: 15px;
-          right: 15px;
-          bottom: max(15px, env(safe-area-inset-bottom));
-        }
-        #spell-bar button { min-width: 0; }
-
-        #ui-layer {
-          top: 15px;
-          left: 15px;
-          right: 15px;
-          width: calc(100% - 30px);
-          max-width: none;
-          padding: 18px;
-          border-radius: 20px;
-        }
-
-        h1 { font-size: 21px; }
-        .subtitle { margin-bottom: 12px; }
-
-        #status {
-          font-size: 12px;
-          padding: 10px 14px;
-          margin-bottom: 12px;
-        }
-
-        #scorecard-card {
-          margin-bottom: 12px;
-          padding: 10px 14px;
-        }
-
-        .score-value { font-size: 12px; }
-
-        .guide-section {
-          margin-top: 12px;
-          padding-top: 12px;
-        }
-
-        .spell-card {
-          padding: 8px 12px;
-          margin-bottom: 8px;
-        }
-
-        .spell-name { font-size: 11px; }
-        .spell-desc { line-height: 1.3; }
-
-        /* Floating compact camera feed in bottom corner */
-        #debug-canvas {
-          bottom: 80px;
-          right: 15px;
-          width: 130px;
-          height: 97px;
-          border-radius: 12px;
-          box-shadow: 6px 6px 15px rgba(0, 0, 0, 0.6);
-        }
-      }
-    
-      /* ── Accessibility & Performance ── */
-      :focus-visible {
-        outline: 2px solid #97FEED;
-        outline-offset: 2px;
-      }
-      #brightness-val, .score-value, #score-status {
-        font-variant-numeric: tabular-nums;
-      }
+      @media (hover: none) { #spell-bar button kbd { display: none; } }
       @media (prefers-reduced-motion: reduce) {
-        *, *::before, *::after {
-          animation-duration: 0.01ms !important;
-          animation-iteration-count: 1 !important;
-          transition-duration: 0.01ms !important;
-          scroll-behavior: auto !important;
-        }
+        *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
       }
     </style>
-  
+
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@type": "WebApplication",
-      "name": "WandCaster (Wonderwave)",
-      "description": "Interactive 3D WebAR gesture spellcasting range using MediaPipe hand tracking and Three.js.",
+      "name": "Wonderwave",
+      "description": "A small 3D game in the browser: lift, push and pull a ball through three hoops with hand gestures tracked by the camera, or with a mouse or a finger.",
       "applicationCategory": "GameApplication",
+      "url": "https://roymootsana.art/wonderwave/",
       "author": {
         "@type": "Person",
         "name": "Roy Mootsana",
@@ -782,7 +475,7 @@
       }
     </style>
 
-    <div id="app-preloader" class="app-preloader" role="status" aria-live="polite" aria-label="Loading WONDERWAVE">
+    <div id="app-preloader" class="app-preloader" role="status" aria-live="polite" aria-label="Loading Wonderwave">
       <div class="preloader-backdrop"></div>
       <div class="preloader-modal">
         <div class="preloader-icon-wrap">
@@ -791,7 +484,7 @@
         </div>
         <div class="preloader-text-group">
           <h1 class="preloader-title">WONDERWAVE</h1>
-          <p class="preloader-subtitle">MediaPipe Gesture Magic & Particles</p>
+          <p class="preloader-subtitle">Spells with your hand</p>
         </div>
         <div class="preloader-meter-bar">
           <div class="preloader-meter-fill"></div>
@@ -825,117 +518,60 @@
       })();
     </script>
 
-    <div class="bg-glow"></div>
-    
-    <!-- Premium Neumorphic HUD Layer -->
-    <main id="ui-layer" role="main" aria-label="WandCaster Interface">
-      <div class="header-row">
-        <h1>WandCaster</h1>
-        <button id="toggle-guide-btn" class="neumorphic-toggle-btn" aria-controls="guide-section" aria-expanded="true">Guide ✕</button>
+    <main id="ui-layer" aria-label="Wonderwave">
+      <div class="brand">
+        <h1>Wonderwave</h1>
+        <div id="pips" role="img" aria-label="Hoops cleared: 0 of 3"><i></i><i></i><i></i></div>
       </div>
-      <div class="subtitle">Magical Gesture HUD</div>
-      
-      <div id="status" role="status">Starting…</div>
-      <button id="camera-retry-btn" class="neumorphic-toggle-btn" hidden>Retry camera</button>
-
-      <!-- Neumorphic Practice Range Scorecard -->
-      <div id="scorecard-card">
-        <div class="score-icon-box">🏆</div>
-        <div>
-          <div class="score-title">Practice Course</div>
-          <div class="score-value" id="score-status">Hoops cleared: 0 / 3</div>
-        </div>
-      </div>
-
-      <!-- Camera Settings (Tactile Neumorphic Slider) -->
-      <div id="camera-settings-card" class="settings-card">
-        <div class="settings-title-row">
-          <span class="settings-label">Camera Brightness</span>
-          <span id="brightness-val" class="settings-value">100%</span>
-        </div>
-        <div class="slider-container">
-          <input type="range" id="brightness-slider" min="50" max="250" value="100" class="neumorphic-slider" aria-label="Camera Brightness" />
-        </div>
-      </div>
-      
-      <!-- Collapsible Guide Grimoire -->
-      <div class="guide-section" id="guide-section">
-        <div class="guide-title">Spellcaster Grimoire</div>
-        
-        <div class="spell-card" id="card-leviosa">
-          <div class="spell-icon leviosa-icon">L</div>
-          <div class="spell-info">
-            <div class="spell-name">Wingardium Leviosa (Hover)</div>
-            <div class="spell-desc">Point with your index finger to lift, then carry it through a hoop</div>
-          </div>
-        </div>
-
-        <div class="spell-card" id="card-depulso">
-          <div class="spell-icon depulso-icon">D</div>
-          <div class="spell-info">
-            <div class="spell-name">Depulso (Sustained Push)</div>
-            <div class="spell-desc">Hold up your index and middle fingers to push away</div>
-          </div>
-        </div>
-
-        <div class="spell-card" id="card-accio">
-          <div class="spell-icon accio-icon">A</div>
-          <div class="spell-info">
-            <div class="spell-name">Accio (Sustained Pull)</div>
-            <div class="spell-desc">Make a fist to pull toward you</div>
-          </div>
-        </div>
-
-        <div class="spell-desc">Without a camera: pick a spell below, then press and hold an object. Or aim with the arrow keys and hold 1, 2 or 3.</div>
-      </div>
+      <p id="status" role="status" aria-live="polite">Starting…</p>
     </main>
 
-    <!-- Master Wizard Victory Screen (Neumorphic Overlay) -->
-    <div id="victory-overlay">
+    <div id="corner">
+      <button id="toggle-guide-btn" class="chip" aria-controls="guide" aria-expanded="false">Guide</button>
+      <button id="sound-btn" class="chip" aria-pressed="true">Sound on</button>
+      <button id="camera-retry-btn" class="chip" hidden>Try the camera again</button>
+    </div>
+
+    <section id="guide" aria-label="How to play" hidden>
+      <h2>With your hand</h2>
+      <ul>
+        <li><b class="lift">Lift</b><span>Point one finger at the ball and carry it through a hoop.</span></li>
+        <li><b class="push">Push</b><span>Hold up two fingers. Move your hand closer for more.</span></li>
+        <li><b class="pull">Pull</b><span>Make a fist. Move your hand back for more.</span></li>
+      </ul>
+      <h2>Without a camera</h2>
+      <p>Pick a spell at the bottom, then press and hold the ball or the bat. Let go while moving to throw. Keys: arrows aim, hold 1, 2 or 3.</p>
+    </section>
+
+    <div id="ghost" aria-hidden="true"></div>
+
+    <div id="victory-overlay" role="dialog" aria-label="Course cleared">
       <div class="victory-card">
-        <div class="victory-trophy">🏆</div>
-        <h2 class="victory-title">MASTER WIZARD</h2>
-        <div class="victory-subtitle">Practice Course Cleared</div>
-        <p class="victory-desc">All three hoops are cleared.</p>
-        <button id="reset-btn" class="neumorphic-reset-btn">Reset Practice Course</button>
+        <h2>All three hoops</h2>
+        <p>Cleared in <span id="victory-time"></span>.</p>
+        <button id="reset-btn">Play again</button>
       </div>
     </div>
 
     <div id="spell-bar" role="group" aria-label="Spell to cast">
-      <button type="button" data-spell="lift" aria-pressed="true">Lift</button>
-      <button type="button" data-spell="push" aria-pressed="false">Push</button>
-      <button type="button" data-spell="pull" aria-pressed="false">Pull</button>
+      <button type="button" data-spell="lift" aria-pressed="true">Lift<kbd>1</kbd></button>
+      <button type="button" data-spell="push" aria-pressed="false">Push<kbd>2</kbd></button>
+      <button type="button" data-spell="pull" aria-pressed="false">Pull<kbd>3</kbd></button>
     </div>
 
     <canvas id="debug-canvas" aria-hidden="true"></canvas>
-    
-    <script type="module" src="/src/main.ts"></script>
 
-    <!-- Collapsible Grimoire scripting for Mobile Screen Real Estate -->
+    <script type="module" src="/src/main.ts"></script>
     <script>
       const toggleBtn = document.getElementById('toggle-guide-btn');
-      const panel = document.getElementById('ui-layer');
-
-      function setGuide(open) {
-        panel.classList.toggle('guide-closed', !open);
-        toggleBtn.innerText = open ? 'Guide ✕' : 'Guide ☰';
+      const guide = document.getElementById('guide');
+      const setGuide = (open) => {
+        guide.hidden = !open;
         toggleBtn.setAttribute('aria-expanded', String(open));
-      }
-      toggleBtn.addEventListener('click', () => setGuide(panel.classList.contains('guide-closed')));
-      // Small screens start with the scene in view
-      setGuide(!matchMedia('(max-width: 768px), (max-height: 560px)').matches);
-
-      // Camera Brightness Slider dynamic logic
-      const brightnessSlider = document.getElementById('brightness-slider');
-      const brightnessVal = document.getElementById('brightness-val');
-      
-      if (brightnessSlider && brightnessVal) {
-        brightnessSlider.addEventListener('input', (e) => {
-          const val = e.target.value;
-          brightnessVal.innerText = `${val}%`;
-          document.documentElement.style.setProperty('--camera-brightness', (val / 100).toFixed(2));
-        });
-      }
+        toggleBtn.textContent = open ? 'Close' : 'Guide';
+      };
+      toggleBtn.addEventListener('click', () => setGuide(guide.hidden));
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setGuide(false); });
     </script>
   </body>
 </html>
