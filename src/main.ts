@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { CameraError, HandTracker, type HandFrame } from './cv/HandTracker';
 import { SceneManager } from './3d/SceneManager';
+import { Sound } from './audio/Sound';
+import { Demo } from './logic/Demo';
 import { HandReader, aimPoint, findTarget, spellStrength, type ScreenPoint, type Spell } from './logic/GestureMath';
 import { PointerInput } from './logic/PointerInput';
-import { PhysicsEngine } from './logic/PhysicsEngine';
+import { PhysicsEngine, type PhysicalObject } from './logic/PhysicsEngine';
 
 const HAND_CONNECTIONS = [
   [0, 1], [1, 2], [2, 3], [3, 4],       // Thumb
@@ -14,11 +16,13 @@ const HAND_CONNECTIONS = [
   [5, 9], [9, 13], [13, 17]             // Palm base
 ];
 
+// Each spell has its own colour: cool for lift, warm for push, rose for pull.
 const SPELLS = {
-  lift: { card: 'card-leviosa', color: 0x97FEED, name: 'Leviosa' },
-  push: { card: 'card-depulso', color: 0x35A29F, name: 'Depulso' },
-  pull: { card: 'card-accio', color: 0xe0fffa, name: 'Accio' }
+  lift: { color: new THREE.Color(0x7ff5e3), name: 'Lift' },
+  push: { color: new THREE.Color(0xffb35c), name: 'Push' },
+  pull: { color: new THREE.Color(0xff7aa8), name: 'Pull' }
 } as const;
+const AIMING = new THREE.Color(0x97feed);
 
 const CAMERA_PROBLEMS = {
   missing: 'No camera found.',
@@ -28,9 +32,13 @@ const CAMERA_PROBLEMS = {
 };
 
 const OBJECT_NAMES = { volleyball: 'ball', bat: 'bat' };
+const START = { volleyball: new THREE.Vector3(-1.8, 3.5, -4), bat: new THREE.Vector3(1.8, 4.0, -4) };
 
 // After the mouse, a finger or a key was used, the hand waits this long.
 const POINTER_PRIORITY_MS = 1200;
+// With nobody playing, the demo starts after this long.
+const DEMO_AFTER_MS = 15000;
+const FIRST_DEMO_MS = 1400;
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -48,15 +56,29 @@ function init() {
   const physicsEngine = new PhysicsEngine();
   const handTracker = new HandTracker();
   const handReader = new HandReader();
-  const pointer = new PointerInput(
-    $('scene'),
-    [...document.querySelectorAll<HTMLButtonElement>('#spell-bar button')]
-  );
+  const sound = new Sound();
+  const spellButtons = [...document.querySelectorAll<HTMLButtonElement>('#spell-bar button')];
+  const pointer = new PointerInput($('scene'), spellButtons);
   createRoomObjects(sceneManager.scene, physicsEngine);
+  const objects = physicsEngine.getObjects();
+  const byType = (type: PhysicalObject['type']) => objects.find((o) => o.type === type)!;
 
   const debugCanvas = $('debug-canvas') as HTMLCanvasElement;
   const debugCtx = debugCanvas.getContext('2d')!;
   const retryBtn = $('camera-retry-btn') as HTMLButtonElement;
+  const ghost = $('ghost');
+  const pips = [...document.querySelectorAll<HTMLElement>('#pips i')];
+
+  // Sound starts with the first press or key, as browsers require
+  const unlock = () => sound.unlock();
+  window.addEventListener('pointerdown', unlock);
+  window.addEventListener('keydown', unlock);
+  const soundBtn = $('sound-btn') as HTMLButtonElement;
+  soundBtn.addEventListener('click', () => {
+    sound.setMuted(!sound.muted);
+    soundBtn.setAttribute('aria-pressed', String(!sound.muted));
+    soundBtn.textContent = sound.muted ? 'Sound off' : 'Sound on';
+  });
 
   // --- Camera. The game is playable with the pointer from the first frame. ---
   let camera: 'starting' | 'ready' | keyof typeof CAMERA_PROBLEMS = 'starting';
@@ -79,29 +101,50 @@ function init() {
   retryBtn.addEventListener('click', startCamera);
   startCamera();
 
-  // --- Score ---
+  // --- Course ---
   let clearedGoalsCount = 0;
+  let startedAt = performance.now();
   const showScore = () => {
-    $('score-status').innerText = `Hoops cleared: ${clearedGoalsCount} / 3`;
+    pips.forEach((pip, i) => pip.classList.toggle('lit', i < clearedGoalsCount));
+    $('pips').setAttribute('aria-label', `Hoops cleared: ${clearedGoalsCount} of 3`);
   };
-
-  $('reset-btn').addEventListener('click', () => {
+  const resetObjects = () => {
+    for (const obj of objects) {
+      obj.velocity.set(0, 0, 0);
+      obj.position.copy(START[obj.type]);
+      if (obj.type === 'bat') obj.mesh.rotation.set(0, 0, Math.PI / 8);
+      obj.mesh.position.copy(obj.position);
+    }
+  };
+  const resetCourse = (moveObjects: boolean) => {
     clearedGoalsCount = 0;
     showScore();
-    $('victory-overlay').style.display = 'none';
+    $('victory-overlay').classList.remove('shown');
     sceneManager.resetGoals();
-
-    physicsEngine.getObjects().forEach(obj => {
-      obj.velocity.set(0, 0, 0);
-      if (obj.type === 'volleyball') {
-        obj.position.set(-1.8, 3.5, -4);
-      } else if (obj.type === 'bat') {
-        obj.position.set(1.8, 4.0, -4);
-        obj.mesh.rotation.set(0, 0, Math.PI / 8);
-      }
-      obj.mesh.position.copy(obj.position);
-    });
+    if (moveObjects) resetObjects();
+    startedAt = performance.now();
+  };
+  $('reset-btn').addEventListener('click', () => {
+    resetCourse(true);
+    sound.whoosh(0.2);
   });
+
+  // --- Demo: the game plays itself until someone takes over ---
+  const demo = new Demo({
+    camera: sceneManager.getCamera(),
+    ball: () => byType('volleyball').position,
+    bat: () => byType('bat').position,
+    hoop: (i) => sceneManager.getGoals()[i].position,
+    reset: () => resetCourse(true),
+  });
+  let lastInput = -Infinity;
+  const takeOver = (now: number) => {
+    lastInput = now;
+    if (!demo.active) return;
+    demo.stop();
+    document.body.classList.remove('demo');
+    resetCourse(false);
+  };
 
   let statusHtml = '';
   const setStatus = (html: string) => {
@@ -121,7 +164,7 @@ function init() {
     if (!frame.landmarks) return;
 
     const points = frame.landmarks;
-    debugCtx.strokeStyle = '#00ffcc';
+    debugCtx.strokeStyle = '#7ff5e3';
     debugCtx.lineWidth = 3;
     debugCtx.beginPath();
     for (const [start, end] of HAND_CONNECTIONS) {
@@ -130,11 +173,11 @@ function init() {
     }
     debugCtx.stroke();
 
-    // The index fingertip turns from pink to mint while a spell is running
+    // The index fingertip turns warm while a spell runs
     points.forEach((point, index) => {
-      debugCtx.fillStyle = index === 8 && !casting ? '#ff0055' : '#00ffff';
+      debugCtx.fillStyle = index === 8 && casting ? '#ffb35c' : '#ffffff';
       debugCtx.beginPath();
-      debugCtx.arc(point.x * width, point.y * height, index === 8 ? 6 : 4, 0, 2 * Math.PI);
+      debugCtx.arc(point.x * width, point.y * height, index === 8 ? 6 : 3, 0, 2 * Math.PI);
       debugCtx.fill();
     });
   };
@@ -143,13 +186,14 @@ function init() {
   let targetIdx = -1;
   let activeSpell: Spell = 'none';
   let lastHandTime = -Infinity;
-  const shownAim: ScreenPoint = { x: 0.5, y: 0.5 };
+  let pointerSeen = -Infinity;
+  const shownAim: ScreenPoint = { x: 0.5, y: 0.6 };
 
   const loop = (timestamp: number) => {
-    const dt = lastTime === 0 ? 0 : (timestamp - lastTime) / 1000;
+    const dt = lastTime === 0 ? 0 : Math.min(0.1, (timestamp - lastTime) / 1000);
     lastTime = timestamp;
 
-    // --- Input: the hand when there is one, else pointer or keys ---
+    // --- Input: the hand when there is one, else pointer or keys, else the demo ---
     pointer.update(dt, timestamp);
     const frame = handTracker.detect(timestamp);
     if (frame?.landmarks) handReader.update(frame.landmarks, frame.world, frame.aspect, timestamp);
@@ -159,30 +203,49 @@ function init() {
     const hand = camera === 'ready' && timestamp - pointer.lastUsed > POINTER_PRIORITY_MS
       ? handReader.current(timestamp)
       : null;
+    // A press or a key takes over from the demo; only moving the mouse does not
+    if (pointer.lastPressed > pointerSeen) {
+      pointerSeen = pointer.lastPressed;
+      takeOver(timestamp);
+    }
+    if (hand) takeOver(timestamp);
+
+    const idleFor = timestamp - Math.max(lastInput, 0);
+    if (!demo.active && idleFor > (lastInput < 0 ? FIRST_DEMO_MS : DEMO_AFTER_MS)) {
+      demo.start();
+      document.body.classList.add('demo');
+    }
+    demo.update(dt);
+
     if (hand) {
       lastHandTime = timestamp;
       // The camera is slower than the screen; ease between its frames.
       const ease = 1 - Math.exp(-dt / 0.025);
       shownAim.x += (hand.aim.x - shownAim.x) * ease;
       shownAim.y += (hand.aim.y - shownAim.y) * ease;
+    } else if (demo.active) {
+      shownAim.x = demo.aim.x;
+      shownAim.y = demo.aim.y;
     } else if (pointer.lastUsed > lastHandTime) {
       shownAim.x = pointer.aim.x;
       shownAim.y = pointer.aim.y;
     }
     // Pointer controls step aside while a hand is playing
     document.body.classList.toggle('hand-playing', timestamp - lastHandTime < 2500 && lastHandTime > pointer.lastUsed);
+    sceneManager.leanTowards(shownAim.x, shownAim.y);
 
-    const spell = hand ? hand.spell : pointer.spell;
+    const spell = hand ? hand.spell : demo.active ? demo.spell : pointer.spell;
 
     // --- Aim ---
-    const objects = physicsEngine.getObjects();
-    const aim = aimPoint(shownAim, sceneManager.getCamera());
+    const cam = sceneManager.getCamera();
+    const aim = aimPoint(shownAim, cam);
     // A running spell keeps its object until it ends
     if (spell === 'none' || targetIdx === -1) {
-      targetIdx = findTarget(aim, sceneManager.getCamera(), objects, targetIdx);
+      targetIdx = findTarget(aim, cam, objects, targetIdx);
     }
     const target = targetIdx === -1 ? null : objects[targetIdx];
     activeSpell = target ? spell : 'none';
+    const color = activeSpell === 'none' ? AIMING : SPELLS[activeSpell].color;
 
     const aimDirection = aim.clone().sub(sceneManager.wandPivot).normalize();
     const wandDirection = aimDirection.clone();
@@ -190,57 +253,79 @@ function init() {
       wandDirection.lerp(target.position.clone().sub(sceneManager.wandPivot).normalize(), 0.65).normalize();
     }
     sceneManager.updateWand(wandDirection);
-    sceneManager.updateTargetRing(target ? target.position : null);
+    sceneManager.updateTargetRing(target ? target.position : null, color);
     const wandTip = sceneManager.getWandTipPosition();
-    sceneManager.updateAimLaser(target ? Math.max(0.1, wandTip.distanceTo(target.position) - target.radius) : null);
 
-    // --- Spells ---
-    if (target && activeSpell !== 'none') {
-      const strength = spellStrength(activeSpell, hand?.depthRatio ?? 1);
-      if (activeSpell === 'lift') physicsEngine.applyHoverForce(target, aim, dt);
-      else if (activeSpell === 'pull') physicsEngine.applyPullForce(target, wandTip, strength, dt);
-      else physicsEngine.applyPushForce(target, aimDirection, strength, dt);
+    sceneManager.castEffects(activeSpell, color, target, dt);
+    sound.update(activeSpell, target ? target.velocity.length() : 0);
 
-      const { color } = SPELLS[activeSpell];
-      sceneManager.triggerSpell(color, activeSpell === 'lift');
-      sceneManager.triggerObjectAura(target.position, color);
+    for (const button of spellButtons) {
+      button.classList.toggle('casting', button.dataset.spell === activeSpell);
     }
 
-    for (const [id, { card }] of Object.entries(SPELLS)) {
-      $(card).classList.toggle('casting', id === activeSpell);
-    }
+    // The ghost marks where the demo, the mouse or the keys aim
+    const showGhost = !hand && (demo.active || timestamp - pointer.lastPressed < 4000);
+    ghost.classList.toggle('shown', showGhost);
+    ghost.classList.toggle('casting', activeSpell !== 'none');
+    if (showGhost) ghost.style.transform = `translate(${shownAim.x * window.innerWidth}px, ${shownAim.y * window.innerHeight}px)`;
 
     // --- Words ---
     const object = target ? OBJECT_NAMES[target.type] : '';
-    if (activeSpell === 'lift') {
-      setStatus(`<strong>Leviosa: lifting the ${object}.</strong><br/>Carry it through a hoop.`);
+    if (demo.active) {
+      setStatus('<strong>Playing itself.</strong> Press and hold the ball to take over.');
+    } else if (activeSpell === 'lift') {
+      setStatus(`<strong>Lifting the ${object}.</strong> Carry it through a hoop.`);
     } else if (activeSpell !== 'none') {
-      const verb = activeSpell === 'push' ? 'pushing' : 'pulling';
-      const more = !hand ? '' : activeSpell === 'push' ? 'Move your hand closer for more.' : 'Move your hand back for more.';
-      setStatus(`<strong>${SPELLS[activeSpell].name}: ${verb} the ${object}.</strong><br/>${more}`);
+      const verb = activeSpell === 'push' ? 'Pushing' : 'Pulling';
+      const more = !hand ? '' : activeSpell === 'push' ? ' Move your hand closer for more.' : ' Move your hand back for more.';
+      setStatus(`<strong>${verb} the ${object}.</strong>${more}`);
     } else if (hand) {
       setStatus(target
-        ? `<strong>Aiming at the ${object}.</strong><br/>Point to lift, two fingers to push, fist to pull.`
-        : '<strong>Move your hand to aim.</strong><br/>Bring the beam onto the ball or the bat.');
+        ? `<strong>On the ${object}.</strong> Point to lift, two fingers to push, a fist to pull.`
+        : '<strong>Move your hand to aim.</strong> Bring the wand onto the ball or the bat.');
     } else {
       const note = camera === 'starting' ? 'Starting the camera…'
-        : camera === 'ready' ? 'Show one hand to the camera.'
+        : camera === 'ready' ? 'Show one hand to the camera,'
         : CAMERA_PROBLEMS[camera];
-      const how = camera === 'ready' ? 'Or press and hold the ball or the bat.' : 'You can play without it: press and hold the ball or the bat.';
-      setStatus(`<strong>${note}</strong><br/>${how}`);
+      const how = camera === 'ready' ? 'or press and hold the ball or the bat.' : 'Press and hold the ball or the bat to play.';
+      setStatus(`<strong>${note}</strong> ${how}`);
     }
 
-    // --- World ---
-    physicsEngine.update(dt);
-
-    const newlyCleared = sceneManager.checkGoalCollisions(objects);
+    // --- Spells and world, in small steps so a slow frame plays the same ---
+    const steps = Math.max(1, Math.ceil(dt / (1 / 60)));
+    const newlyCleared: number[] = [];
+    for (let k = 0; k < steps; k++) {
+      const step = dt / steps;
+      if (target && activeSpell !== 'none') {
+        const strength = spellStrength(activeSpell, hand?.depthRatio ?? 1);
+        if (activeSpell === 'lift') physicsEngine.applyHoverForce(target, aim, step);
+        else if (activeSpell === 'pull') physicsEngine.applyPullForce(target, wandTip, strength, step);
+        else physicsEngine.applyPushForce(target, aimDirection, strength, step);
+      }
+      physicsEngine.update(step);
+      for (const hit of physicsEngine.impacts) {
+        sceneManager.impact(hit.position, hit.speed);
+        sound.thud(hit.speed);
+      }
+      newlyCleared.push(...sceneManager.checkGoalCollisions(objects));
+    }
+    for (const i of newlyCleared) {
+      clearedGoalsCount += 1;
+      sound.chime(i, clearedGoalsCount >= 3);
+    }
     if (newlyCleared.length > 0) {
-      clearedGoalsCount += newlyCleared.length;
       showScore();
-      if (clearedGoalsCount >= 3) $('victory-overlay').style.display = 'flex';
+      if (clearedGoalsCount >= 3) {
+        sceneManager.finale();
+        if (!demo.active) {
+          const seconds = (performance.now() - startedAt) / 1000;
+          $('victory-time').textContent = `${seconds.toFixed(1)} seconds`;
+          setTimeout(() => $('victory-overlay').classList.add('shown'), 900);
+        }
+      }
     }
 
-    sceneManager.render();
+    sceneManager.render(dt);
     requestAnimationFrame(loop);
   };
 
@@ -248,33 +333,27 @@ function init() {
 }
 
 function createRoomObjects(scene: THREE.Scene, physics: PhysicsEngine) {
-  // 1. Create a beautiful striped Volleyball (Sphere)
-  const ballGeo = new THREE.SphereGeometry(0.5, 32, 32);
-  
-  // Custom canvas-drawn striped texture for a premium volleyball design matching the custom palette
+  // A ball in bands of the room's colours
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
+  canvas.width = 256;
   canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#0B666A'; // Deep Teal Base
-  ctx.fillRect(0, 0, 128, 128);
-  ctx.fillStyle = '#35A29F'; // Teal Cyan Stripe
-  ctx.fillRect(0, 42, 128, 42);
-  ctx.fillStyle = '#97FEED'; // Electric Mint Accents
-  ctx.fillRect(0, 0, 128, 10);
-  ctx.fillRect(0, 84, 128, 10);
-
+  ctx.fillStyle = '#0b4f52';
+  ctx.fillRect(0, 0, 256, 128);
+  ctx.fillStyle = '#2bb3a6';
+  ctx.fillRect(0, 44, 256, 40);
+  ctx.fillStyle = '#e8fffb';
+  ctx.fillRect(0, 38, 256, 5);
+  ctx.fillRect(0, 85, 256, 5);
   const texture = new THREE.CanvasTexture(canvas);
-  const ballMat = new THREE.MeshStandardMaterial({
-    map: texture,
-    roughness: 0.3,
-    metalness: 0.1
-  });
+  texture.colorSpace = THREE.SRGBColorSpace;
 
-  const ballMesh = new THREE.Mesh(ballGeo, ballMat);
+  const ballMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.5, 48, 32),
+    new THREE.MeshStandardMaterial({ map: texture, roughness: 0.35, metalness: 0.05 })
+  );
   ballMesh.castShadow = true;
-  ballMesh.receiveShadow = true;
-  ballMesh.position.set(-1.8, 3.5, -4);
+  ballMesh.position.copy(START.volleyball);
   scene.add(ballMesh);
 
   physics.addObject({
@@ -288,28 +367,21 @@ function createRoomObjects(scene: THREE.Scene, physics: PhysicsEngine) {
     type: 'volleyball'
   });
 
-  // 2. Create a glowing/premium Cyber Baseball Bat (Cylinder)
-  const batGeo = new THREE.CylinderGeometry(0.08, 0.16, 1.8, 16);
-  const batMat = new THREE.MeshStandardMaterial({
-    color: 0x35A29F, // Teal Cyan
-    emissive: 0x0B666A, // Deep Teal glow
-    emissiveIntensity: 0.8,
-    roughness: 0.4,
-    metalness: 0.7
-  });
-  
-  const batMesh = new THREE.Mesh(batGeo, batMat);
+  // A bat with a faint glow
+  const batMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.16, 1.8, 24),
+    new THREE.MeshStandardMaterial({ color: 0x2b8f88, emissive: 0x0b4f52, emissiveIntensity: 0.6, roughness: 0.35, metalness: 0.6 })
+  );
   batMesh.castShadow = true;
-  batMesh.receiveShadow = true;
-  batMesh.position.set(1.8, 4.0, -4);
-  batMesh.rotation.z = Math.PI / 8; // start with slight tilt
+  batMesh.position.copy(START.bat);
+  batMesh.rotation.z = Math.PI / 8;
   scene.add(batMesh);
 
   physics.addObject({
     id: 'cyber_bat',
     position: batMesh.position,
     velocity: new THREE.Vector3(0, 0, 0),
-    radius: 0.45, // bounding cylinder treated as slightly flattened sphere bounds
+    radius: 0.45, // treated as a slightly flattened sphere
     mass: 2.2,
     isStatic: false,
     mesh: batMesh,

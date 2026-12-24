@@ -14,6 +14,8 @@ export class PointerInput {
   public picked: Spell = 'lift';
   /** When this input was last used, in performance.now() time. */
   public lastUsed = -Infinity;
+  /** When it was last pressed (not only moved over), in performance.now() time. */
+  public lastPressed = -Infinity;
 
   private pointerId: number | null = null;
   private keySpell: Spell = 'none';
@@ -29,6 +31,7 @@ export class PointerInput {
       this.pointerId = e.pointerId;
       surface.setPointerCapture(e.pointerId);
       this.moveTo(e);
+      this.lastPressed = this.lastUsed;
     });
     surface.addEventListener('pointermove', (e) => {
       if (this.pointerId === null || this.pointerId === e.pointerId) this.moveTo(e);
@@ -43,7 +46,7 @@ export class PointerInput {
     for (const button of buttons) {
       button.addEventListener('click', () => {
         this.picked = button.dataset.spell as Spell;
-        this.lastUsed = performance.now();
+        this.lastUsed = this.lastPressed = performance.now();
         for (const b of buttons) b.setAttribute('aria-pressed', String(b === button));
       });
     }
@@ -59,7 +62,7 @@ export class PointerInput {
       } else {
         return;
       }
-      this.lastUsed = performance.now();
+      this.lastUsed = this.lastPressed = performance.now();
     });
     window.addEventListener('keyup', (e) => {
       this.arrows.delete(e.key);
@@ -83,7 +86,7 @@ export class PointerInput {
       this.aim.x = Math.min(1, Math.max(0, this.aim.x + x * 0.6 * dt));
       this.aim.y = Math.min(1, Math.max(0, this.aim.y + y * 0.6 * dt));
     }
-    if (this.arrows.size || this.spell !== 'none') this.lastUsed = now;
+    if (this.arrows.size || this.spell !== 'none') this.lastUsed = this.lastPressed = now;
   }
 
   private moveTo(e: PointerEvent) {

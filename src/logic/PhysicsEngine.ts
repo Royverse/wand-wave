@@ -24,6 +24,9 @@ export class PhysicsEngine {
   private minZ = -8;
   private maxZ = 2; // Closer to camera
 
+  /** Hits on the floor and walls during the last update, by speed into the surface. */
+  public impacts: { position: THREE.Vector3; speed: number }[] = [];
+
   public addObject(obj: PhysicalObject) {
     this.objects.push(obj);
   }
@@ -33,6 +36,7 @@ export class PhysicsEngine {
   }
 
   public update(dt: number) {
+    this.impacts.length = 0;
     if (dt <= 0) return;
     // Cap dt to prevent massive physics jumps on frame stutter
     const clampedDt = Math.min(dt, 0.03);
@@ -52,6 +56,7 @@ export class PhysicsEngine {
 
       // 4. Handle Room Boundary Collisions (Bouncing off walls)
       const elasticity = 0.7; // Bounce dampening
+      const before = obj.velocity.clone();
 
       // Floor
       if (obj.position.y - obj.radius < this.minY) {
@@ -86,8 +91,18 @@ export class PhysicsEngine {
         obj.velocity.z = -obj.velocity.z * elasticity;
       }
 
-      // Sync 3D Mesh
+      const hit = before.sub(obj.velocity).length() / (1 + elasticity);
+      if (hit > 0.5) this.impacts.push({ position: obj.position.clone(), speed: hit });
+
+      // Sync 3D Mesh; the bat tumbles as it flies
       obj.mesh.position.copy(obj.position);
+      if (obj.type === 'bat') {
+        obj.mesh.rotation.z += obj.velocity.x * -0.6 * clampedDt;
+        obj.mesh.rotation.x += obj.velocity.z * 0.6 * clampedDt;
+      } else {
+        obj.mesh.rotation.z -= obj.velocity.x * clampedDt / obj.radius;
+        obj.mesh.rotation.x += obj.velocity.z * clampedDt / obj.radius;
+      }
     }
 
     // 5. Handle Sphere-Sphere Elastic Collisions between objects
