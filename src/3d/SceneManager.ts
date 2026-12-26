@@ -14,6 +14,7 @@ const LOOK_AT = new THREE.Vector3(0, 2.2, -2);
 const TIP = 2.08; // length of the wand to the middle of its tip
 const IDLE = new THREE.Color(0x7fe9da);
 const CLEARED = new THREE.Color(0xffd89a);
+const RIPPLES = 4;
 
 interface Goal {
   mesh: THREE.Mesh;
@@ -57,6 +58,12 @@ export class SceneManager {
   private lastTip = new THREE.Vector3();
   private tipColor = IDLE.clone();
   private casting = 0;
+  private floorUniforms!: {
+    uTime: { value: number }; uEye: { value: THREE.Vector3 }; uTip: { value: THREE.Vector3 }; uTipColor: { value: THREE.Color };
+    uHoopPos: { value: THREE.Vector3[] }; uHoopNormal: { value: THREE.Vector3[] }; uHoopColor: { value: THREE.Color[] };
+    uRipples: { value: THREE.Vector4[] };
+  };
+  private nextRipple = 0;
   private reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   constructor() {
@@ -147,36 +154,112 @@ export class SceneManager {
     this.scene.add(this.tipLight);
   }
 
-  /** A dark floor with a fine grid that fades into the distance. */
+  /**
+   * A dark stone floor under a thin film of still water. It mirrors the sky,
+   * the hoops and the wand's light, softly and a little unsteadily, catches a
+   * pool of the spell's colour under the tip, and rings out where things land.
+   */
   private setupFloor() {
+    const uniforms = {
+      uTime: { value: 0 },
+      uEye: { value: new THREE.Vector3() },
+      uTip: { value: new THREE.Vector3() },
+      uTipColor: { value: new THREE.Color() },
+      uHoopPos: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
+      uHoopNormal: { value: [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1)] },
+      uHoopColor: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color()] },
+      // xy: where, z: when it started (seconds), w: strength
+      uRipples: { value: Array.from({ length: RIPPLES }, () => new THREE.Vector4(0, 0, -100, 0)) },
+    };
+    this.floorUniforms = uniforms;
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(160, 160),
       new THREE.ShaderMaterial({
+        uniforms,
         vertexShader: /* glsl */ `
-          varying vec2 vXZ;
+          varying vec3 vWorld;
           void main() {
             vec4 w = modelMatrix * vec4(position, 1.0);
-            vXZ = w.xz;
+            vWorld = w.xyz;
             gl_Position = projectionMatrix * viewMatrix * w;
           }`,
         fragmentShader: /* glsl */ `
-          varying vec2 vXZ;
-          float line(float v) {
-            float d = abs(fract(v - 0.5) - 0.5) / fwidth(v);
-            return 1.0 - min(d, 1.0);
+          uniform float uTime;
+          uniform vec3 uEye;
+          uniform vec3 uTip;
+          uniform vec3 uTipColor;
+          uniform vec3 uHoopPos[3];
+          uniform vec3 uHoopNormal[3];
+          uniform vec3 uHoopColor[3];
+          uniform vec4 uRipples[${RIPPLES}];
+          varying vec3 vWorld;
+
+          // The same sky as the backdrop, so the reflection and the horizon agree
+          vec3 sky(vec3 d) {
+            float h = d.y;
+            vec3 c = mix(vec3(0.005, 0.02, 0.025), vec3(0.001, 0.003, 0.006), smoothstep(0.0, 0.5, h));
+            return c + vec3(0.035, 0.018, 0.006) * exp(-pow((h - 0.04) * 10.0, 2.0)) * smoothstep(0.3, -1.0, d.z);
           }
+
           void main() {
-            vec2 p = vXZ;
-            float r = length(p - vec2(0.0, -3.0));
-            float g = max(line(p.x), line(p.y)) * 0.32 + max(line(p.x * 4.0), line(p.y * 4.0)) * 0.05;
-            float fade = exp(-r * 0.2);
-            // Far away the floor meets the sky's horizon colour
-            vec3 base = mix(vec3(0.005, 0.02, 0.025), vec3(0.004, 0.011, 0.013), fade);
-            // and catches the same warm band, so there is no line where one stops and the other starts
+            vec2 p = vWorld.xz;
             float far = length(p);
-            base += vec3(0.035, 0.018, 0.006) * 0.852 * smoothstep(0.3, -1.0, p.y / far) * smoothstep(6.0, 60.0, far);
-            vec3 grid = vec3(0.06, 0.34, 0.3) * g * fade;
-            gl_FragColor = vec4(base + grid, 1.0);
+            vec3 toEye = uEye - vWorld;
+            float dist = length(toEye);
+            vec3 V = toEye / dist;
+
+            // A slow, faint swell, and rings where things landed
+            vec2 slope = vec2(
+              0.012 * cos(p.x * 1.3 + p.y * 0.4 + uTime * 0.5) + 0.008 * cos(p.x * 2.9 - p.y * 1.7 - uTime * 0.8),
+              0.012 * cos(p.y * 1.1 - p.x * 0.6 + uTime * 0.4) + 0.008 * cos(p.y * 3.3 + p.x * 1.2 + uTime * 0.7)
+            );
+            for (int i = 0; i < ${RIPPLES}; i++) {
+              vec4 r = uRipples[i];
+              float age = uTime - r.z;
+              if (age < 0.0 || age > 3.0) continue;
+              vec2 d = p - r.xy;
+              float l = length(d) + 1e-4;
+              float x = l - age * 1.1;
+              float a = r.w * exp(-x * x * 6.0) * exp(-age * 1.3) / (1.0 + l * 1.5);
+              slope += (d / l) * cos(x * 14.0) * a * 0.5;
+            }
+            // Shimmer fades out with distance, so the far floor stays calm and smooth
+            slope *= 1.0 / (1.0 + dist * 0.06);
+            vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
+            vec3 R = reflect(-V, N);
+
+            // Dark stone, a little lighter near the middle of the room
+            float r0 = length(p - vec2(0.0, -3.0));
+            vec3 base = mix(vec3(0.004, 0.011, 0.013), vec3(0.009, 0.02, 0.024), exp(-r0 * 0.18));
+
+            // What the water mirrors: the sky, the hoops and the tip of the wand
+            vec3 refl = sky(R);
+            for (int i = 0; i < 3; i++) {
+              vec3 n = uHoopNormal[i];
+              float dn = dot(R, n);
+              float t = dot(uHoopPos[i] - vWorld, n) / (abs(dn) < 1e-3 ? 1e-3 : dn);
+              if (t > 0.0) {
+                float off = abs(length(vWorld + R * t - uHoopPos[i]) - 0.8);
+                refl += uHoopColor[i] * (exp(-off * off * 140.0) * 0.32 + exp(-off * 4.0) * 0.05);
+              }
+            }
+            vec3 w = uTip - vWorld;
+            float along = max(dot(w, R), 0.0);
+            float miss = length(w - R * along);
+            refl += uTipColor * (exp(-miss * miss * 60.0) * 0.4 + exp(-miss * 3.0) * 0.07);
+
+            // More mirror at a glancing angle, more stone looking down
+            float fres = 0.06 + 0.94 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
+            vec3 c = base * (1.0 - fres) + refl * mix(0.35, 1.0, fres);
+
+            // The spell's light falls on the floor below the tip in a soft pool
+            float below = length(vec3(w.x, w.y * 1.4, w.z));
+            c += uTipColor * 0.07 / (1.0 + below * below * 0.7);
+
+            // Far away it all settles into the horizon colour, with no line where floor meets sky
+            float haze = smoothstep(8.0, 60.0, far);
+            vec3 horizon = vec3(0.005, 0.02, 0.025) + vec3(0.035, 0.018, 0.006) * 0.852 * smoothstep(0.3, -1.0, p.y / far);
+            gl_FragColor = vec4(mix(c, horizon, haze), 1.0);
           }`,
       }),
     );
@@ -184,7 +267,7 @@ export class SceneManager {
     this.scene.add(floor);
 
     // A shadow catcher just above, so objects sit on the floor
-    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.ShadowMaterial({ opacity: 0.55 }));
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.ShadowMaterial({ opacity: 0.45 }));
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.005;
     shadow.receiveShadow = true;
@@ -379,6 +462,11 @@ export class SceneManager {
 
   /** Floor and wall hits throw up a few sparks. */
   public impact(at: THREE.Vector3, speed: number) {
+    if (at.y < 1.2 && speed > 0.8) {
+      const r = this.floorUniforms.uRipples.value[this.nextRipple];
+      this.nextRipple = (this.nextRipple + 1) % RIPPLES;
+      r.set(at.x, at.z, this.time, Math.min(1, speed / 6));
+    }
     if (speed < 1.5) return;
     const n = Math.min(30, Math.floor(speed * 3));
     const v = new THREE.Vector3();
@@ -522,6 +610,18 @@ export class SceneManager {
         color: IDLE, size: 0.04 + Math.random() * 0.05, life: 7 + Math.random() * 5,
       });
     }
+
+    // The water's picture of the room
+    const u = this.floorUniforms;
+    u.uTime.value = this.time;
+    u.uEye.value.copy(this.camera.position);
+    u.uTip.value.copy(this.lastTip);
+    u.uTipColor.value.copy(this.tipColor).multiplyScalar(0.6 + this.casting * 1.4 + this.flash * 1.5);
+    this.goals.forEach((goal, i) => {
+      u.uHoopPos.value[i].copy(goal.mesh.position);
+      u.uHoopNormal.value[i].set(0, 0, 1).applyQuaternion(goal.mesh.quaternion);
+      u.uHoopColor.value[i].copy((goal.mesh.material as THREE.MeshBasicMaterial).color).multiplyScalar(0.45);
+    });
 
     this.composer.render(dt);
   }
