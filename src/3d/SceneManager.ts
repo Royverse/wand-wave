@@ -7,6 +7,8 @@ import { Particles } from './Particles';
 import type { Spell } from '../logic/GestureMath';
 
 const FOV = 70;
+const PIXEL_FLOOR = window.devicePixelRatio >= 2 ? 1 : 0.75;
+const BLOOM = 0.7; // enough to glow, not so much that the hoops fill with fog
 const CAMERA_HOME = new THREE.Vector3(0, 3, 5);
 const LOOK_AT = new THREE.Vector3(0, 2.2, -2);
 const TIP = 2.08; // length of the wand to the middle of its tip
@@ -48,6 +50,10 @@ export class SceneManager {
   private lean = new THREE.Vector2();
   private shake = 0;
   private flash = 0;
+  private pixelRatio = Math.min(window.devicePixelRatio, 2);
+  private lastFrame = 0;
+  private lastStep = 0;
+  private slowMs = 16;
   private lastTip = new THREE.Vector3();
   private tipColor = IDLE.clone();
   private casting = 0;
@@ -62,7 +68,7 @@ export class SceneManager {
     this.camera.lookAt(LOOK_AT);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -73,7 +79,7 @@ export class SceneManager {
 
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.95, 0.55, 0.62);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), BLOOM, 0.4, 0.62);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
 
@@ -166,6 +172,9 @@ export class SceneManager {
             float fade = exp(-r * 0.2);
             // Far away the floor meets the sky's horizon colour
             vec3 base = mix(vec3(0.005, 0.02, 0.025), vec3(0.004, 0.011, 0.013), fade);
+            // and catches the same warm band, so there is no line where one stops and the other starts
+            float far = length(p);
+            base += vec3(0.035, 0.018, 0.006) * 0.852 * smoothstep(0.3, -1.0, p.y / far) * smoothstep(6.0, 60.0, far);
             vec3 grid = vec3(0.06, 0.34, 0.3) * g * fade;
             gl_FragColor = vec4(base + grid, 1.0);
           }`,
@@ -439,7 +448,23 @@ export class SceneManager {
     this.lean.set(x - 0.5, y - 0.5);
   }
 
+  /** Drop the resolution a step when frames stay slow, so a phone keeps up. It never goes back up, so it can't flicker. */
+  private keepPace() {
+    const now = performance.now();
+    const ms = now - this.lastFrame;
+    this.lastFrame = now;
+    if (now < 4000 || ms > 400) return; // still loading, or the tab was away
+    this.slowMs += (ms - this.slowMs) * 0.04;
+    if (this.slowMs < 26 || now - this.lastStep < 2500 || this.pixelRatio <= PIXEL_FLOOR) return;
+    this.lastStep = now;
+    this.slowMs = 16;
+    this.pixelRatio = Math.max(PIXEL_FLOOR, this.pixelRatio * 0.8);
+    this.renderer.setPixelRatio(this.pixelRatio);
+    this.composer.setPixelRatio(this.pixelRatio);
+  }
+
   public render(dt: number) {
+    this.keepPace();
     this.time += dt;
     this.particles.update(dt);
 
@@ -455,7 +480,7 @@ export class SceneManager {
     this.camera.lookAt(LOOK_AT);
     this.camera.updateMatrixWorld();
     this.flash *= Math.exp(-dt * 3);
-    this.bloom.strength = 0.95 + this.flash * 0.9;
+    this.bloom.strength = BLOOM + this.flash * 0.9;
 
     // Hoops float and turn; a cleared one spins down and glows warm
     this.goals.forEach((goal, idx) => {
